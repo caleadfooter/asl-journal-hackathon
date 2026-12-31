@@ -18,6 +18,7 @@
   </header>
   <p id="stand-in-banner" class="banner amber" hidden><strong>Stand-in mode.</strong> Translations are made up. Nothing is sent to Sign-Speak.</p>
   <p id="key-banner" class="banner amber" hidden><strong>No API key found.</strong> You can record and write. To translate, set <code>SIGN_SPEAK_API_KEY</code> and restart (see README).</p>
+  <p id="old-server" class="banner amber" hidden><strong>The app was updated, but the server is still the old one.</strong> Save your text. Then press Ctrl+C in the server's terminal, run <code>python server.py</code> again, and reload this page.</p>
   <p id="message" class="banner" role="status" hidden></p>
 
   <div class="layout">
@@ -86,6 +87,7 @@
               </ol>
               <p id="progress-note" class="small"></p>
             </div>
+            <p id="machine-note" class="muted small" hidden>This machine copy never changes. Edit the English in My transcript.</p>
             <div id="machine"></div>
             <button type="button" id="btn-delete-upload" class="btn btn-ghost" hidden>Delete the copy at Sign-Speak</button>
           </div>
@@ -94,7 +96,7 @@
             <h2>3. My transcript <span id="save-state" class="badge"></span></h2>
             <label for="title">Title</label>
             <input type="text" id="title" maxlength="200" placeholder="Untitled entry">
-            <label for="text">Transcript</label>
+            <label for="text">Edit your transcript here</label>
             <p id="draft-note" class="banner amber small" role="status" hidden></p>
             <textarea id="text" rows="12" placeholder="Write here, or translate the video and the English appears here."></textarea>
             <div class="row">
@@ -102,6 +104,12 @@
               <span class="muted small">or Ctrl+S</span>
             </div>
             <p id="save-result" class="banner" role="status" hidden></p>
+            <section id="changes" class="result" aria-labelledby="changes-title" hidden>
+              <h3 id="changes-title">What you changed</h3>
+              <p id="changes-count" class="small"></p>
+              <p id="changes-text"></p>
+              <p id="changes-key" class="small muted"><del>Struck through</del>: removed. <ins>Underlined</ins>: added.</p>
+            </section>
             <p class="small">This entry's file: <code id="path"></code></p>
             <details><summary>Show the Markdown file</summary><pre id="markdown" tabindex="0"></pre></details>
           </div>

@@ -381,6 +381,50 @@ class ServerTests(Base):
                      "iris.5.glance-2026"):
             self.assertIn(part, entry["markdown"])
 
+    def test_changes_are_recorded_against_the_right_draft(self):
+        entry_id = self.new()
+        for model in ("iris.5.glimpse", "iris.5.glance"):
+            self.translate(entry_id, model)
+            self.finish(entry_id)
+        folder, url = self.journal.entries / entry_id, f"/api/entries/{entry_id}/save"
+        raw = (folder / "machine/iris.5.glimpse.json").read_bytes()
+        save = lambda **body: self.ask("POST", url, {"title": "", **body})  # noqa: E731
+        entry = save(text="video <B> *now*", base="iris.5.glimpse")[1]
+        self.assertEqual(entry["changes"]["parts"], [["same", "video"], ["removed", "A"], ["added", "<B> *now*"]])
+        self.assertEqual((entry["changes"]["removed"], entry["changes"]["added"]), (1, 2))
+        self.assertIn("draft by `iris.5.glimpse-2026`: 1 word removed, 2 words added.", entry["markdown"])
+        self.assertIn(r"video <del>A</del> <ins>&lt;B> \*now\*</ins>", entry["markdown"])
+        diff = (folder / "changes.diff").read_text(encoding="utf-8")
+        self.assertIn("--- machine/iris.5.glimpse.json", diff)
+        self.assertIn("video [-A-] {+<B> *now*+}", diff)
+        self.assertEqual((folder / "machine/iris.5.glimpse.json").read_bytes(), raw)
+        entry = save(text="video  A\n", base="iris.5.glance")[1]
+        self.assertIn("draft by `iris.5.glance-2026`: No changes.", entry["markdown"])
+        entry = save(text="all my own", base=None)[1]  # not started from a draft
+        self.assertIsNone(entry["changes"])
+        self.assertNotIn("## Changes", entry["markdown"])
+        self.assertFalse((folder / "changes.diff").exists())
+        self.assertEqual(save(text="x", base="iris.5.gaze")[0].status, 400)
+        self.assertEqual((folder / "transcript.txt").read_text(), "all my own")
+
+    def test_entry_saved_before_changes_were_recorded(self):
+        entry_id = self.new()
+        self.translate(entry_id)
+        self.finish(entry_id)
+        folder = self.journal.entries / entry_id
+        (folder / "transcript.txt").write_text("video A corrected", encoding="utf-8")  # as an older version left it
+        entry = self.ask("GET", f"/api/entries/{entry_id}")[1]
+        self.assertEqual((entry["base"], entry["changes"]["added"]), ("iris.5.glance", 1))
+        self.assertFalse((folder / "changes.diff").exists())  # opening alone writes nothing
+        entry = self.ask("POST", f"/api/entries/{entry_id}/save",
+                         {"title": "", "text": entry["transcript"], "base": entry["base"]})[1]
+        self.assertIn("0 words removed, 1 word added", entry["markdown"])
+        self.assertTrue((folder / "changes.diff").exists())
+
+    def test_page_and_server_builds_match(self):
+        script = (server.ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn(f"const BUILD = {server.BUILD};", script)
+
     def test_unedited_draft_is_not_called_my_transcript(self):
         entry_id = self.new()
         self.translate(entry_id)

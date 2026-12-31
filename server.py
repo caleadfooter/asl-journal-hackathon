@@ -4,6 +4,7 @@
     python server.py --stand-in   practice mode: made-up replies, no key, no network
 """
 import argparse
+import difflib
 import json
 import re
 import secrets
@@ -24,9 +25,32 @@ ROOT = Path(__file__).resolve().parent
 STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/style.css": ("style.css", "text/css")}
 ENTRY_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}")
+BUILD = 2  # raise together with BUILD in static/app.js when the two must match
 MAX_VIDEO = 500 * 1024 * 1024
 MAX_JSON = 1024 * 1024
 STAND_IN_NOTE = "STAND-IN TEXT. This did not come from Sign-Speak."
+
+
+def word_diff(old, new):
+    """Word-level parts: [["same" | "removed" | "added", words], ...]. Spacing is not compared."""
+    a, b, parts = old.split(), new.split(), []
+    for tag, a1, a2, b1, b2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag == "equal":
+            parts.append(["same", " ".join(a[a1:a2])])
+            continue
+        if a2 > a1:
+            parts.append(["removed", " ".join(a[a1:a2])])
+        if b2 > b1:
+            parts.append(["added", " ".join(b[b1:b2])])
+    return parts
+
+
+def count_words(parts, kind):
+    return sum(len(text.split()) for op, text in parts if op == kind)
+
+
+def plural(n):
+    return f"{n} word{'' if n == 1 else 's'}"
 
 
 def sniff(head):
@@ -154,6 +178,7 @@ class Journal:
                     # Started at Sign-Speak, result not fetched. Translating again with this model only checks it.
                     "unfinished": [m for m, run in state.get("runs", {}).items() if run.get("translation_id")
                                    and not (folder / "machine" / f"{m}.json").exists()],
+                    "base": self.base(meta, folder), "changes": self.changes(meta, folder),
                     "transcript": text.read_text(encoding="utf-8") if text.exists() else None,
                     "markdown": (folder / "entry.md").read_text(encoding="utf-8")}
 
@@ -167,10 +192,36 @@ class Journal:
                                    "translated": any((folder / "machine").glob("*.json"))})
             return result
 
-    def save(self, entry_id, title, text):
+    def base(self, meta, folder):
+        """The model whose draft the saved text started from, or None."""
+        if "base" in meta:
+            return meta["base"]
+        # Entries saved before this was recorded: use the closest draft, if one is close.
+        text = folder / "transcript.txt"
+        saved = text.read_text(encoding="utf-8").split() if text.exists() else []
+        scored = [(difflib.SequenceMatcher(None, m["text"].split(), saved, autojunk=False).ratio(), m["requested"])
+                  for m in self.machine(folder)]
+        best = max(scored, default=(0, None))
+        return best[1] if best[0] >= 0.5 else None
+
+    def changes(self, meta, folder):
+        text, base = folder / "transcript.txt", self.base(meta, folder)
+        draft = next((m for m in self.machine(folder) if m["requested"] == base), None)
+        if draft is None or not text.exists():
+            return None
+        parts = word_diff(draft["text"], text.read_text(encoding="utf-8"))
+        return {"model": draft["model"], "file": draft["file"], "parts": parts,
+                "removed": count_words(parts, "removed"), "added": count_words(parts, "added")}
+
+    def save(self, entry_id, title, text, **started_from):
         with self.lock:
             folder = self.folder(entry_id)
             meta = read_json(folder / "meta.json")
+            if "base" in started_from:
+                base = started_from["base"]
+                if base is not None and base not in [m["requested"] for m in self.machine(folder)]:
+                    raise Problem(400, "The draft this text started from was not found. Reload the page.")
+                meta["base"] = base
             meta["title"] = " ".join(title.split())[:200]
             meta["edited"] = datetime.now().astimezone().isoformat(timespec="seconds")
             tmp = folder / "transcript.tmp"
@@ -178,6 +229,31 @@ class Journal:
             signspeak.replace(tmp, folder / "transcript.txt")
             write_json(folder / "meta.json", meta)
             self.write_markdown(folder)
+
+    @staticmethod
+    def write_changes(folder, changes):
+        """Writes changes.diff and returns the Changes section for entry.md."""
+        path = folder / "changes.diff"
+        if changes is None:
+            path.unlink(missing_ok=True)
+            return []
+        marks = {"same": "{}", "removed": "[-{}-]", "added": "{{+{}+}}"}
+        body = " ".join(marks[op].format(text) for op, text in changes["parts"])
+        count = f"{plural(changes['removed'])} removed, {plural(changes['added'])} added" \
+            if changes["removed"] or changes["added"] else "No changes"
+        tmp = folder / "changes.tmp"
+        tmp.write_bytes((f"--- {changes['file']} (text by {changes['model']})\n+++ transcript.txt\n"
+                         f"# Word diff: [-removed-] {{+added+}}. {count}.\n\n{body}\n").encode("utf-8"))
+        signspeak.replace(tmp, path)
+
+        def plain(text):  # shown as written, not as Markdown or HTML
+            return re.sub(r"([\\`*_~\[\]#|])", r"\\\1", text).replace("&", "&amp;").replace("<", "&lt;")
+        marks = {"same": "{}", "removed": "<del>{}</del>", "added": "<ins>{}</ins>"}
+        lines = ["## Changes", "", f"Compared with the machine draft by `{changes['model']}`: {count}.", ""]
+        if count != "No changes":
+            lines += [" ".join(marks[op].format(plain(text)) for op, text in changes["parts"]), "",
+                      "Struck through: removed. Underlined: added.", ""]
+        return lines + ["[Diff file](changes.diff)", ""]
 
     def write_markdown(self, folder):
         meta = read_json(folder / "meta.json")
@@ -193,9 +269,11 @@ class Journal:
         if text.exists():
             words = text.read_text(encoding="utf-8")
             draft = next((m for m in machine if m["text"].strip() and m["text"].split() == words.split()), None)
+            changes = self.changes(meta, folder)
             lines += [f"## Transcript (machine draft, not edited)\n\nSaved exactly as `{draft['model']}` wrote it. "
                       "It may be wrong." if draft else "## My transcript", "",
                       words, "", "[Transcript file](transcript.txt)", ""]
+            lines += self.write_changes(folder, changes)
         else:
             lines += ["## My transcript", "", "_Not written yet._", ""]
         for item in machine:
@@ -339,7 +417,8 @@ class Handler(BaseHTTPRequestHandler):
                     key = bool(signspeak.load_key())
                 except ApiError:
                     pass
-            self.reply({"stand_in": journal.stand_in, "key": key, "models": MODELS, "max_video": MAX_VIDEO})
+            self.reply({"stand_in": journal.stand_in, "key": key, "models": MODELS, "max_video": MAX_VIDEO,
+                        "build": BUILD})
         elif path == "/api/entries":
             self.reply(journal.list())
         elif match := re.fullmatch(r"/api/entries/([^/]+)", path):
@@ -413,7 +492,7 @@ class Handler(BaseHTTPRequestHandler):
         if action == "save":
             if not isinstance(body.get("title"), str) or not isinstance(body.get("text"), str):
                 raise Problem(400, "The title or transcript is missing.")
-            journal.save(entry_id, body["title"], body["text"])
+            journal.save(entry_id, body["title"], body["text"], **{k: body[k] for k in ("base",) if k in body})
         elif action == "translate":
             # A tab left open from the other mode must never start a translation.
             if body.get("stand_in") is not journal.stand_in:

@@ -1,6 +1,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const drafts = new Map(); // entry id -> unsaved { title, text }
+const BUILD = 2; // must match server.py
+const drafts = new Map(); // entry id -> unsaved { title, text, base }
 const polling = new Set();
 const arrived = new Set(); // entries whose translation finished while this page was open
 const offered = new Set(); // results already put in the box, so clearing it stays cleared
@@ -11,6 +12,8 @@ const MODEL_ABOUT = {
   "iris.5.view": "View: slower than Glance, but more accurate on long video.",
   "iris.5.gaze": "Gaze: the slowest, but the most accurate on long video.",
 };
+let base = null; // the model whose draft the text box started from
+let asking = ""; // the result whose "replace my text?" question is open
 let config = { models: [], max_video: 0 };
 let current = null; // the entry on screen; replies for any other entry never touch the screen
 let camera = null, recorder = null, pending = null, clock = null, session = 0;
@@ -221,6 +224,8 @@ function render(refill) {
     const draft = drafts.get(e.id);
     $("title").value = draft ? draft.title : e.title;
     $("text").value = draft ? draft.text : e.transcript || "";
+    base = draft ? draft.base : e.base || null;
+    asking = "";
   }
   fillFromMachine();
   if (refill) saveResult("");
@@ -254,17 +259,7 @@ function render(refill) {
         return el("li", {}, b);
       })));
     } else box.append(el("p", { textContent: m.text }));
-    // Only useful when the text box holds something else.
-    if (m.text) {
-      const add = el("button", { type: "button", className: "btn btn-secondary add", textContent: "Add to my transcript", onclick: () => {
-        const old = $("text").value.trimEnd();
-        $("text").value = old ? old + "\n\n" + m.text : m.text;
-        edited();
-        $("text").focus();
-      } });
-      add.dataset.text = m.text;
-      box.append(add);
-    }
+    if (m.text) box.append(...editButtons(m));
     return box;
   }));
   renderDraftNote();
@@ -279,7 +274,52 @@ function fillFromMachine() {
   offered.add(e.id + newest.requested);
   if ($("text").value.trim()) return;
   $("text").value = newest.text;
-  if (drafts.has(e.id) || e.transcript !== null) drafts.set(e.id, { title: $("title").value, text: newest.text });
+  base = newest.requested;
+  if (drafts.has(e.id) || e.transcript !== null) drafts.set(e.id, { title: $("title").value, text: newest.text, base });
+}
+
+// The machine copy is read-only; this puts it in the text box, asking first if other words are there.
+function editButtons(m) {
+  const put = (text, from) => {
+    $("text").value = text;
+    base = from;
+    asking = "";
+    edited();
+    render(false);
+    focusText();
+  };
+  const button = (label, onclick, kind = "btn-secondary") => el("button", { type: "button", className: "btn " + kind, textContent: label, onclick });
+  if (asking === m.requested) {
+    const row = el("div", { className: "row" },
+      button("Replace my text", () => put(m.text, m.requested), "btn-danger"),
+      button("Add it below my text", () => put($("text").value.trimEnd() + "\n\n" + m.text, base)),
+      button("Cancel", () => { asking = ""; render(false); focusText(); }, "btn-ghost"));
+    return [el("p", { className: "small", textContent: "Your text box already has other words. What should happen to them?" }), row];
+  }
+  return [button("Edit this translation", () => {
+    if (!$("text").value.trim()) return put(m.text, m.requested);
+    if (base === m.requested || words(m.text) === words($("text").value)) { base = m.requested; return focusText(); }
+    asking = m.requested;
+    render(false);
+    document.querySelector("#machine .btn-danger").focus();
+  })];
+}
+
+function focusText() {
+  $("text").focus({ preventScroll: true });
+  $("text").scrollIntoView({ block: "center" });
+}
+
+// The difference as last saved, worked out by the server from the untouched machine text.
+function renderChanges() {
+  const c = current.changes;
+  $("changes").hidden = !c;
+  if (!c) return;
+  const n = (count) => `${count} word${count === 1 ? "" : "s"}`;
+  const same = !c.removed && !c.added;
+  setText("changes-count", `Compared with the machine draft by ${c.model}: ${same ? "No changes" : `${n(c.removed)} removed, ${n(c.added)} added`}.` + (drafts.has(current.id) ? " This is from your last save. Save again to update it." : ""));
+  $("changes-text").hidden = $("changes-key").hidden = same;
+  $("changes-text").replaceChildren(...c.parts.flatMap(([op, text]) => [el({ removed: "del", added: "ins" }[op] || "span", { textContent: text }), " "]));
 }
 
 const words = (text) => text.trim().split(/\s+/).join(" ");
@@ -289,7 +329,8 @@ function renderDraftNote() {
   const draft = machineDraft();
   $("draft-note").hidden = !draft;
   setText("draft-note", draft ? `${draft.stand_in ? "STAND-IN draft, not from Sign-Speak." : `Machine draft from Sign-Speak (${draft.model}).`} It may be wrong. Check it against your video and correct it here, then save.` : "");
-  document.querySelectorAll(".add").forEach((b) => { b.hidden = words($("text").value).includes(words(b.dataset.text)); });
+  $("machine-note").hidden = !current.machine.length;
+  renderChanges();
 }
 
 /* ---------- Progress: directly under the Translate button, visual only ---------- */
@@ -314,7 +355,7 @@ function renderProgress(running, unfinished) {
   } else if (state === "done") {
     setText("progress-text", "✓ Translation finished");
     setText("progress-note", machineDraft() ? "The English is in My transcript. Check it against your video."
-      : "Your own text was kept. The new translation is below, with a button to add it.");
+      : "Your own text was kept. The new translation is below, with its own Edit this translation button.");
   } else if (state === "failed") {
     setText("progress-text", "✕ The translation did not finish");
     setText("progress-note", `${job.error} Your video is safe. ` + (unfinished
@@ -367,7 +408,7 @@ function renderTranslateButton() {
 }
 function edited() {
   if (!current) return;
-  drafts.set(current.id, { title: $("title").value, text: $("text").value });
+  drafts.set(current.id, { title: $("title").value, text: $("text").value, base });
   saveResult("");
   renderSaveState();
   renderDraftNote();
@@ -376,14 +417,14 @@ function edited() {
 async function save() {
   if (!current || $("btn-save").disabled) return;
   const id = current.id;
-  const sent = { title: $("title").value, text: $("text").value };
+  const sent = { title: $("title").value, text: $("text").value, base };
   $("btn-save").disabled = true;
   say("");
   saveResult("Saving…");
   try {
     const entry = await post(`/api/entries/${id}/save`, sent);
     const draft = drafts.get(id);
-    if (draft && draft.title === sent.title && draft.text === sent.text) drafts.delete(id); // keep anything typed meanwhile
+    if (draft && draft.title === sent.title && draft.text === sent.text && draft.base === sent.base) drafts.delete(id); // keep anything typed meanwhile
     if (current && current.id === id) { current = entry; render(false); saveResult(`✓ Entry saved at ${new Date().toLocaleTimeString([], { timeStyle: "short" })} in ${$("path").textContent}${machineDraft() ? ". It is marked as an unedited machine draft." : ""}`, "green"); }
     refreshList().catch(() => {});
   } catch (error) {
@@ -495,6 +536,7 @@ window.addEventListener("beforeunload", (e) => { if (drafts.size || pending || r
     $("mode").textContent = config.stand_in ? "STAND-IN MODE" : "Uses the Sign-Speak API";
     $("mode").classList.toggle("amber", config.stand_in);
     $("stand-in-banner").hidden = !config.stand_in;
+    $("old-server").hidden = config.build === BUILD;
     $("key-banner").hidden = config.stand_in || config.key;
     $("notice").hidden = config.stand_in;
     await refreshList();

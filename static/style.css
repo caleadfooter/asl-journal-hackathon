@@ -115,3 +115,8 @@ textarea { resize: vertical; line-height: 1.6; }
   .banner { margin: 10px 12px 0; }
   .countdown { font-size: 6rem; }
 }
+
+#changes h3 { font-size: 1rem; margin: 0 0 6px; }
+#changes-text { white-space: pre-wrap; line-height: 1.8; }
+del { color: #fda4b4; text-decoration: line-through 2px; }
+ins { color: #6ee7b7; text-decoration: underline 2px; text-underline-offset: 3px; }
