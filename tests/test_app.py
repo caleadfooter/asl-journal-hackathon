@@ -95,6 +95,8 @@ class FakeApi(BaseHTTPRequestHandler):
                         "segments": [{"id": "seg_1", "start": 0, "end": 1, "text": marker}]})
 
     def do_DELETE(self):
+        if self.server.delete_error:
+            return self.fail(*self.server.delete_error)
         self.server.uploads.pop(self.path.rsplit("/", 1)[1], None)
         self.send(200, {"deleted": True})
 
@@ -104,7 +106,8 @@ class Base(unittest.TestCase):
         self.api = ThreadingHTTPServer(("127.0.0.1", 0), FakeApi)
         for name, value in dict(log=[], uploads={}, by_idem={}, jobs={}, upload_error=None, create_errors=[],
                                 file_status="ready", job_error=None, request_id="req_1",
-                                marker=None, job_down=False).items():
+                                marker=None, job_down=False,
+                                delete_error=None).items():
             setattr(self.api, name, value)
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
@@ -422,6 +425,59 @@ class ServerTests(Base):
                          {"title": "", "text": entry["transcript"], "base": entry["base"]})[1]
         self.assertIn("0 words removed, 1 word added", entry["markdown"])
         self.assertTrue((folder / "changes.diff").exists())
+
+    def test_delete_moves_to_trash_and_can_be_undone(self):
+        entry_id, other = self.new(), self.new(WEBM)
+        self.translate(entry_id)
+        self.finish(entry_id)
+        folder = self.journal.entries / entry_id
+        before = {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+        reply = self.ask("POST", f"/api/entries/{entry_id}/delete", {})[1]
+        self.assertTrue(reply["still_at_sign_speak"])
+        self.assertEqual(len(self.api.uploads), 1)  # not deleted there unless asked
+        trash = self.dir / "data" / "trash" / entry_id
+        self.assertEqual({p.relative_to(trash): p.read_bytes() for p in trash.rglob("*") if p.is_file()}, before)
+        self.assertEqual([e["id"] for e in self.journal.list()], [other])
+        self.assertEqual(self.ask("GET", f"/api/entries/{entry_id}")[0].status, 404)
+        self.assertEqual(self.ask("POST", f"/api/entries/{entry_id}/restore", {})[0].status, 200)
+        self.assertEqual({p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}, before)
+        self.assertEqual(self.ask("POST", f"/api/entries/{entry_id}/restore", {})[0].status, 404)
+
+    def test_delete_at_sign_speak_too_only_when_confirmed(self):
+        entry_id = self.new()
+        self.translate(entry_id)
+        self.finish(entry_id)
+        url = f"/api/entries/{entry_id}/delete"
+        self.api.delete_error = (401, "invalid_api_key")
+        res, reply = self.ask("POST", url, {"at_sign_speak": True})
+        self.assertEqual(res.status, 502)
+        self.assertIn("Nothing was deleted", reply["error"])
+        self.assertTrue((self.journal.entries / entry_id / "original.mp4").exists())
+        self.api.delete_error = None
+        with mock.patch.object(server.signspeak, "replace", side_effect=PermissionError):
+            with self.assertRaises(server.Problem) as caught:
+                self.journal.move(self.journal.entries / entry_id, self.dir / "elsewhere")
+        self.assertIn("not moved", str(caught.exception))
+        with mock.patch.object(self.journal, "move", side_effect=server.Problem(409, "File open.")):
+            reply = self.ask("POST", url, {"at_sign_speak": True})[1]
+        self.assertIn("The copy at Sign-Speak is deleted, but the entry is still here", reply["error"])
+        self.assertEqual(self.api.uploads, {})
+        entry_id = self.new()
+        self.translate(entry_id)
+        self.finish(entry_id)
+        url = f"/api/entries/{entry_id}/delete"
+        self.assertFalse(self.ask("POST", url, {"at_sign_speak": True})[1]["still_at_sign_speak"])
+        self.assertEqual(self.api.uploads, {})
+
+    def test_delete_refused_while_running_or_from_elsewhere(self):
+        entry_id = self.new()
+        self.journal.jobs[entry_id] = {"state": "running", "model": "iris.5.glance", "step": "translating"}
+        for body in ({}, {"at_sign_speak": True}):
+            self.assertEqual(self.ask("POST", f"/api/entries/{entry_id}/delete", body)[0].status, 409)
+        self.journal.jobs.clear()
+        self.assertEqual(self.ask("POST", f"/api/entries/{entry_id}/delete", {}, Origin="http://evil.example")[0].status, 403)
+        self.assertEqual(self.ask("POST", "/api/entries/../delete", {})[0].status, 404)
+        self.assertEqual(len(self.journal.list()), 1)
 
     def test_people_never_see_the_word_transcript(self):
         entry_id = self.new()

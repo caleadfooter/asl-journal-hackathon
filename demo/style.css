@@ -120,4 +120,9 @@ textarea { resize: vertical; line-height: 1.6; }
 #changes-text { white-space: pre-wrap; line-height: 1.8; }
 del { color: #fda4b4; text-decoration: line-through 2px; }
 ins { color: #6ee7b7; text-decoration: underline 2px; text-underline-offset: 3px; }
+
+#delete-box { margin: 0 0 12px; scroll-margin: 40px; }
+#delete-box h3 { font-size: 1.05rem; margin: 0 0 6px; }
+#delete-box p { margin: 0 0 8px; }
+#message .btn { margin-left: 8px; }
 .wrap { max-width: 1400px; margin: 0 auto; padding: 16px 18px; }

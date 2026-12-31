@@ -47,7 +47,7 @@ To look around without a key, run `python server.py --stand-in`. Every translati
 - Webcam recordings have no sound. An uploaded video that has sound is sent with it.
 - Before upload, the app makes a temporary copy and blanks descriptive metadata in the MP4, MOV or WebM file, such as location, camera and date tags. If it cannot follow the file, or finds an extra data track (some phone and action camera videos have one), it refuses and sends nothing. It does not inspect the picture, the sound or data hidden inside them. Your original is not changed, so it may still contain your location.
 - **Delete the copy at Sign-Speak** removes the uploaded file. Sign-Speak says the bytes are purged within 14 days.
-- Entries are in `data/entries/`. To delete one from your computer, delete its folder.
+- Entries are in `data/entries/`. **Delete entry** asks first, then moves the entry to `data/trash/`; **Undo** brings it back. To remove it for good, delete its folder in `data/trash/`. To bring it back later, move the folder back to `data/entries/`. If Sign-Speak still has a copy of the video, you can delete that at the same time.
 
 ## How it uses the Sign-Speak API
 

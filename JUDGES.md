@@ -79,6 +79,8 @@ Steps:
 
 Our clips were short (32 and 40 seconds), so we did not test the long-video claims.
 
+To delete an entry, open it and press **Delete entry** under your journal text. The app asks first and moves the entry to `data/trash/`. **Undo** brings it back.
+
 To stop the app, press Ctrl+C in the terminal.
 
 **No key?** Skip steps 2 and 3, and start with `python server.py --stand-in`. Every screen works, but the translations are made up and labelled STAND-IN. Nothing is sent.
@@ -116,9 +118,9 @@ Your entry is in `data/entries/`, in its own folder. `entry.md` links the video,
 - A video goes to Sign-Speak only when you press **Translate to English**, or **Translate again with this model** if Sign-Speak no longer has a copy. Pressing means that you and everyone in the video agree. Sign-Speak may keep it and train on it permanently, and this cannot be undone.
 - Before sending, the app removes location, camera and date tags from a temporary copy. It does not check the picture or sound. Webcam recordings have no sound; an uploaded video's sound is sent.
 - Each translation uses your Sign-Speak credit. In our runs, the billed time was the length of the video, once for each model. See Sign-Speak's site for prices.
-- To delete an upload, open the entry and press **Delete the copy at Sign-Speak**. They say the file is purged within 14 days, and that translations are kept for 30 days. Deleting does not undo any training use.
+- To delete an upload, open the entry and press **Delete the copy at Sign-Speak**, or choose **Delete here and at Sign-Speak** when you delete the entry. They say the file is purged within 14 days, and that translations are kept for 30 days. Deleting does not undo any training use.
 - Your key stays in the app on your computer and is sent only to Sign-Speak.
-- To delete an entry from your computer, delete its folder in `data/entries/`.
+- A deleted entry stays in `data/trash/` until you delete its folder there. That includes the video.
 
 ## 7. What was tested
 

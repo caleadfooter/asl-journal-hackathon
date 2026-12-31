@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent
 STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/style.css": ("style.css", "text/css")}
 ENTRY_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}")
-BUILD = 3  # raise together with BUILD in static/app.js when the two must match
+BUILD = 4  # raise together with BUILD in static/app.js when the two must match
 MAX_VIDEO = 500 * 1024 * 1024
 MAX_JSON = 1024 * 1024
 STAND_IN_NOTE = "STAND-IN TEXT. This did not come from Sign-Speak."
@@ -107,6 +107,7 @@ class Journal:
     def __init__(self, data, client_factory, stand_in=False):
         self.entries = Path(data) / "entries"
         self.entries.mkdir(parents=True, exist_ok=True)
+        self.trash = Path(data) / "trash"
         self.client_factory = client_factory
         self.stand_in = stand_in
         self.jobs = {}
@@ -338,6 +339,44 @@ class Journal:
             with self.lock:
                 self.jobs.pop(entry_id, None)
 
+    def delete(self, entry_id, at_sign_speak=False):
+        """Moves the entry to the trash folder. With at_sign_speak, that copy must go first."""
+        folder = self.folder(entry_id)
+        if at_sign_speak:
+            try:
+                self.delete_upload(entry_id)  # refuses while a job is running
+            except ApiError as error:
+                raise Problem(502, f"Nothing was deleted: Sign-Speak did not confirm. {error}") from None
+        with self.lock:
+            if (self.jobs.get(entry_id) or {}).get("state") == "running":
+                raise Problem(409, "A translation is running. Wait for it to finish, then delete the entry.")
+            uploaded = bool(read_json(folder / "api-state.json", {}).get("file_id"))
+            self.trash.mkdir(exist_ok=True)
+            try:
+                self.move(folder, self.trash / entry_id)
+            except Problem as error:
+                if at_sign_speak:
+                    raise Problem(error.status, f"The copy at Sign-Speak is deleted, but the entry is still here. {error}") from None
+                raise
+            self.jobs.pop(entry_id, None)
+        return {"id": entry_id, "still_at_sign_speak": uploaded}
+
+    def restore(self, entry_id):
+        if not ENTRY_ID.fullmatch(entry_id) or not (self.trash / entry_id / "meta.json").is_file():
+            raise Problem(404, "That entry is no longer in the trash folder.")
+        with self.lock:
+            self.move(self.trash / entry_id, self.entries / entry_id)
+
+    @staticmethod
+    def move(source, target):
+        if target.exists():
+            raise Problem(409, "A folder with that name is already there. Nothing was moved.")
+        try:
+            signspeak.replace(source, target)
+        except OSError:
+            raise Problem(409, "The entry was not moved because one of its files is open. "
+                               "Close it, then try again.") from None
+
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "ASLJournal"
@@ -488,7 +527,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/entries":
             self.reply(journal.view(journal.create(self.rfile, self.length(MAX_VIDEO))), 201)
             return
-        match = re.fullmatch(r"/api/entries/([^/]+)/(save|translate|delete-upload)", path)
+        match = re.fullmatch(r"/api/entries/([^/]+)/(save|translate|delete-upload|delete|restore)", path)
         if not match:
             raise Problem(404, "Not found.")
         entry_id, action = match.groups()
@@ -504,6 +543,11 @@ class Handler(BaseHTTPRequestHandler):
             if not journal.stand_in and body.get("consent") is not True:
                 raise Problem(400, "Nothing was sent: the page did not confirm that you agree. Reload the page.")
             journal.translate(entry_id, body.get("model"), body.get("check") is True)
+        elif action == "delete":
+            self.reply(journal.delete(entry_id, body.get("at_sign_speak") is True))
+            return
+        elif action == "restore":
+            journal.restore(entry_id)
         else:
             journal.delete_upload(entry_id)
         self.reply(journal.view(entry_id))

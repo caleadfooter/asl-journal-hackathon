@@ -111,6 +111,18 @@
               <p id="changes-key" class="small muted"><del>Struck through</del>: removed. <ins>Underlined</ins>: added.</p>
             </section>
             <p class="small">This entry's file: <code id="path"></code></p>
+            <div class="row"><button type="button" id="btn-delete" class="btn btn-ghost">Delete entry</button></div>
+            <section id="delete-box" class="banner rose" aria-labelledby="delete-title" hidden>
+              <h3 id="delete-title"></h3>
+              <p id="delete-what"></p>
+              <p id="delete-remote"></p>
+              <p id="delete-error" role="alert" hidden></p>
+              <div class="row">
+                <button type="button" id="btn-delete-both" class="btn btn-danger">Delete here and at Sign-Speak</button>
+                <button type="button" id="btn-delete-here" class="btn btn-danger">Delete entry</button>
+                <button type="button" id="btn-delete-cancel" class="btn btn-secondary">Cancel</button>
+              </div>
+            </section>
             <details><summary>Show the Markdown file</summary><pre id="markdown" tabindex="0"></pre></details>
           </div>
         </div>

@@ -1,6 +1,6 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const BUILD = 3; // must match server.py
+const BUILD = 4; // must match server.py
 const drafts = new Map(); // entry id -> unsaved { title, text, base }
 const polling = new Set();
 const arrived = new Set(); // entries whose translation finished while this page was open
@@ -228,7 +228,9 @@ function render(refill) {
     asking = "";
   }
   fillFromMachine();
-  if (refill) saveResult("");
+  if (refill) { saveResult(""); $("delete-box").hidden = true; }
+  $("btn-delete").disabled = running;
+  if (running) $("delete-box").hidden = true;
   renderSaveState();
 
   const ran = new Set(e.machine.map((m) => m.requested));
@@ -492,6 +494,69 @@ async function deleteUpload() {
   } catch (error) { say(error.message, "rose"); } finally { $("btn-delete-upload").disabled = false; }
 }
 
+/* ---------- Delete an entry: moved to the trash folder, so it can be undone ---------- */
+const titleOf = (e) => `“${e.title || "Untitled entry"}”`;
+const dataFolder = () => (config.stand_in ? "data/stand-in" : "data");
+
+function askDelete() {
+  const e = current;
+  $("delete-title").textContent = `Delete ${titleOf(e)} from ${when(e.created)}?`;
+  $("delete-what").textContent = "This removes the video" + (e.machine.length ? `, ${e.stand_in ? "the stand-in translation" : "Sign-Speak's translation"}` : "")
+    + " and your journal text from your entries. " + (drafts.has(e.id) ? "Changes you have not saved will be lost. " : "")
+    + `The entry's folder moves to ${dataFolder()}/trash, so you can undo this.`;
+  $("delete-remote").textContent = e.uploaded ? "Sign-Speak still has a copy of this video. You can delete that copy too, which cannot be undone."
+    : e.consent ? "This app has no record of a copy still at Sign-Speak." : "This video was never sent to Sign-Speak.";
+  $("btn-delete-both").hidden = !e.uploaded;
+  $("btn-delete-here").textContent = e.uploaded ? "Delete here only" : "Delete entry";
+  $("delete-error").hidden = true;
+  $("delete-box").hidden = false;
+  $("delete-box").scrollIntoView({ block: "nearest" });
+  $("btn-delete-cancel").focus();
+}
+
+function cancelDelete() {
+  $("delete-box").hidden = true;
+  $("btn-delete").focus();
+}
+
+async function deleteEntry(atSignSpeak) {
+  const e = current;
+  const buttons = ["btn-delete-both", "btn-delete-here", "btn-delete-cancel"];
+  buttons.forEach((b) => { $(b).disabled = true; });
+  $("video").removeAttribute("src"); // Windows cannot move a file that is playing
+  $("video").load();
+  try {
+    const result = await post(`/api/entries/${e.id}/delete`, { at_sign_speak: atSignSpeak });
+    drafts.delete(e.id);
+    if (current && current.id === e.id) newEntry();
+    say(`${titleOf(e)} was deleted from your entries. ` + (atSignSpeak ? "Sign-Speak confirmed its copy is deleted; they say the stored file is purged within 14 days. "
+      : result.still_at_sign_speak ? "Sign-Speak still has its copy of the video. " : "")
+      + `The entry is in ${dataFolder()}/trash/${e.id}. To remove it for good, delete that folder. `, "green");
+    $("message").append(el("button", { type: "button", className: "btn btn-secondary", textContent: "Undo", onclick: () => undoDelete(e.id) }));
+    refreshList().catch(() => {});
+  } catch (error) {
+    if (current && current.id === e.id) {
+      $("video").src = "/video/" + e.id;
+      if (atSignSpeak) { // that copy may be gone even though the entry could not be moved
+        const now = await api("/api/entries/" + e.id).catch(() => null);
+        if (now && current === e && now.uploaded !== e.uploaded) { e.uploaded = now.uploaded; render(false); askDelete(); }
+      }
+      $("delete-error").textContent = "✕ " + error.message;
+      $("delete-error").hidden = false;
+    } else say(error.message, "rose");
+  } finally { buttons.forEach((b) => { $(b).disabled = false; }); }
+}
+
+async function undoDelete(id) {
+  if (!$("new-view").hidden && !okToLeave()) return;
+  try {
+    const entry = await post(`/api/entries/${id}/restore`, {});
+    resetStage();
+    show(entry);
+    say("The entry is back.");
+  } catch (error) { say(error.message, "rose"); }
+}
+
 function setSpeed(value) {
   $("video").defaultPlaybackRate = $("video").playbackRate = value;
   document.querySelectorAll(".speed").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.speed) === value)));
@@ -515,13 +580,19 @@ $("stage").ondrop = (e) => {
   if (!recording() && e.dataTransfer.files[0]) showPending(e.dataTransfer.files[0]);
 };
 $("preview").onerror = () => { if (pending) say("This browser cannot preview this video. You can still use it."); };
-$("video").onerror = () => { $("video-problem").hidden = false; };
+$("video").onerror = () => {
+  if (!$("video").getAttribute("src")) return; $("video-problem").hidden = false; };
 $("video").ontimeupdate = () => document.querySelectorAll(".segments button").forEach((b) =>
   b.classList.toggle("now", $("video").currentTime >= Number(b.dataset.start) && $("video").currentTime < Number(b.dataset.end)));
 document.querySelectorAll(".speed").forEach((b) => { b.onclick = () => setSpeed(Number(b.dataset.speed)); });
 $("model").onchange = renderTranslateButton;
 $("btn-translate").onclick = translate;
 $("btn-delete-upload").onclick = deleteUpload;
+$("btn-delete").onclick = askDelete;
+$("btn-delete-cancel").onclick = cancelDelete;
+$("btn-delete-here").onclick = () => deleteEntry(false);
+$("btn-delete-both").onclick = () => deleteEntry(true);
+$("delete-box").onkeydown = (e) => { if (e.key === "Escape") cancelDelete(); };
 $("title").oninput = $("text").oninput = edited;
 $("btn-save").onclick = save;
 document.addEventListener("keydown", (e) => {
