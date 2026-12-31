@@ -27,6 +27,12 @@
           <h2>3. My transcript</h2>
           <label for="text">The machine draft goes here for you to correct. Nothing on this page is saved.</label>
           <textarea id="text" rows="10" placeholder="Replay the translation first."></textarea>
+          <section id="changes" class="result" aria-labelledby="changes-title" hidden>
+            <h3 id="changes-title">What you changed</h3>
+            <p id="changes-count" class="small" role="status"></p>
+            <p id="changes-text"></p>
+            <p class="small muted"><del>Struck through</del>: removed. <ins>Underlined</ins>: added.</p>
+          </section>
           <h2>The saved journal entry</h2>
           <p class="small">The installed app writes a Markdown file like this, next to the original video and the untouched machine result.</p>
           <pre id="markdown" tabindex="0"></pre>

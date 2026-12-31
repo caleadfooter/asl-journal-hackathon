@@ -14,7 +14,33 @@ if (r) {
       ? `## Transcript (machine draft, not edited)\n\nSaved exactly as \`${r.model}\` wrote it. It may be wrong.` : "## My transcript";
     $("markdown").textContent = `# Journal entry\n\n[Original signed video](original${r.video.slice(r.video.lastIndexOf("."))})\n\n${heading}\n\n${$("text").value || "_Not written yet._"}\n\n## Machine transcript (unedited)\n\nMachine-made by \`${r.model}\`, Sign-Speak API, ${r.completed}. It may be wrong.\n\n${r.text.split("\n").map((l) => "> " + l).join("\n")}\n`;
   };
-  $("text").oninput = markdown;
+  // Word-level difference from the machine draft (longest common subsequence).
+  const diff = (a, b) => {
+    const t = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+    for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) t[i][j] = a[i] === b[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1]);
+    const out = [];
+    for (let i = 0, j = 0; i < a.length || j < b.length;) {
+      if (i < a.length && j < b.length && a[i] === b[j]) { out.push(["span", a[i++]]); j++; }
+      else if (i < a.length && (j === b.length || t[i + 1][j] >= t[i][j + 1])) out.push(["del", a[i++]]);
+      else out.push(["ins", b[j++]]);
+    }
+    return out;
+  };
+  const split = (text) => text.split(/\s+/).filter(Boolean).slice(0, 2000);
+  const changes = () => {
+    const parts = diff(split(r.text), split($("text").value));
+    const count = (tag) => { const n = parts.filter((p) => p[0] === tag).length; return `${n} word${n === 1 ? "" : "s"}`; };
+    const same = parts.every((p) => p[0] === "span");
+    $("changes").hidden = !$("text").value.trim();
+    $("changes-count").textContent = same ? "No changes yet. Edit the text above to see them here." : `Compared with the machine draft: ${count("del")} removed, ${count("ins")} added.`;
+    $("changes-text").replaceChildren(...parts.flatMap(([tag, text]) => {
+      const node = document.createElement(tag);
+      node.textContent = text;
+      return [node, " "];
+    }));
+  };
+  const update = () => { markdown(); changes(); };
+  $("text").oninput = update;
   markdown();
   $("replay").onclick = () => {
     const parts = r.segments.length ? r.segments : [{ start: 0, end: 0, text: r.text }];
@@ -38,6 +64,6 @@ if (r) {
     $("machine").replaceChildren(list);
     $("machine").hidden = false;
     if (!$("text").value) $("text").value = r.text;
-    markdown();
+    update();
   };
 }
