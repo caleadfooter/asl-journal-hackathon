@@ -29,7 +29,7 @@ STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
           "/style.css": ("style.css", "text/css")}
 ENTRY_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}")
 REV = re.compile(r"[\w-]{8,64}")
-BUILD = 6  # raise together with BUILD in static/app.js when the two must match
+BUILD = 7  # raise together with BUILD in static/app.js when the two must match
 TRASH_DAYS = (0, 7, 30, 90)  # 0: never removed by itself
 MAX_VIDEO = 500 * 1024 * 1024
 MAX_JSON = 1024 * 1024
