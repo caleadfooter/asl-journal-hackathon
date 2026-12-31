@@ -10,7 +10,9 @@ if (r) {
   $("model").textContent = r.model;
   $("video").src = r.video;
   const markdown = () => {
-    $("markdown").textContent = `# Journal entry\n\n[Original signed video](original${r.video.slice(r.video.lastIndexOf("."))})\n\n## My transcript\n\n${$("text").value || "_Not written yet._"}\n\n## Machine transcript (unedited)\n\nMachine-made by \`${r.model}\`, Sign-Speak API, ${r.completed}. It may be wrong.\n\n${r.text.split("\n").map((l) => "> " + l).join("\n")}\n`;
+    const heading = $("text").value.trim() === r.text.trim()
+      ? `## Transcript (machine draft, not edited)\n\nSaved exactly as \`${r.model}\` wrote it. It may be wrong.` : "## My transcript";
+    $("markdown").textContent = `# Journal entry\n\n[Original signed video](original${r.video.slice(r.video.lastIndexOf("."))})\n\n${heading}\n\n${$("text").value || "_Not written yet._"}\n\n## Machine transcript (unedited)\n\nMachine-made by \`${r.model}\`, Sign-Speak API, ${r.completed}. It may be wrong.\n\n${r.text.split("\n").map((l) => "> " + l).join("\n")}\n`;
   };
   $("text").oninput = markdown;
   markdown();
