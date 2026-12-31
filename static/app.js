@@ -1,6 +1,6 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const BUILD = 10; // must match server.py
+const BUILD = 11; // must match server.py
 const drafts = new Map(); // entry id -> words not saved yet: { title, text, base, parents }
 const polling = new Set();
 const arrived = new Set(); // entries whose translation finished while this page was open
@@ -230,7 +230,7 @@ function okToLeave() {
 }
 function view(name) {
   if (name === "new-view") $("new-view").insertBefore($("recorder"), $("write-row"));
-  for (const id of ["new-view", "entry-view", "trash-view"]) $(id).hidden = id !== name;
+  for (const id of ["new-view", "entry-view", "trash-view", "export-view"]) $(id).hidden = id !== name;
 }
 function newEntry() {
   if (!okToLeave()) return;
@@ -1034,6 +1034,73 @@ async function restore(e, button) {
   } catch (error) { button.disabled = false; say(error.message, "rose"); }
 }
 
+/* ---------- Export and print ---------- */
+let exporting = null; // the entry this was opened from, if any
+const radio = (name) => document.querySelector(`input[name="${name}"]:checked`).value;
+
+function openExport(entry) {
+  if (!okToLeave()) return;
+  exporting = entry && { id: entry.id, title: entry.title, date: entry.date };
+  leave();
+  $("video").pause();
+  resetStage();
+  say("");
+  $("scope-one").hidden = !exporting;
+  if (exporting) $("scope-one-name").textContent = `Only ${titleOf(exporting)}, ${when(exporting.date)}`;
+  $("scope-all-name").textContent = `All entries (${entries.length})`;
+  document.querySelector(`input[name="scope"][value="${exporting ? "one" : "all"}"]`).checked = true;
+  $("export-result").hidden = true;
+  $("btn-export-back").hidden = !exporting;
+  renderExport();
+  view("export-view");
+  $("main").focus();
+  renderList();
+}
+function renderExport() { $("export-note").hidden = radio("kind") !== "complete"; }
+function exportResult(kind, ...children) {
+  $("export-result").className = "banner " + kind;
+  $("export-result").replaceChildren(...children);
+  $("export-result").hidden = false;
+  $("export-result").scrollIntoView({ block: "nearest" });
+}
+// Exports what is saved, so the latest words are saved first.
+async function exportIds() {
+  const ids = radio("scope") === "one" ? [exporting.id] : null;
+  await Promise.all([...drafts.keys()].map((id) => flush(id)));
+  if (ids ? drafts.has(ids[0]) : drafts.size) throw new Error("Some words are not saved yet, so nothing was exported. Open the entry marked as not saved.");
+  return ids;
+}
+async function runExport(work) {
+  const buttons = [$("btn-export"), $("btn-print")];
+  buttons.forEach((b) => { b.disabled = true; });
+  exportResult("", "Preparing…");
+  try { await work(await exportIds()); } catch (error) { exportResult("rose", "✕ " + error.message); } finally { buttons.forEach((b) => { b.disabled = false; }); }
+}
+const exportFile = () => runExport(async (ids) => {
+  const file = await post("/api/export", { ids, kind: radio("kind") });
+  const size = file.size > 1e6 ? `${(file.size / 1e6).toFixed(1)} MB` : `${Math.ceil(file.size / 1000)} KB`;
+  const download = () => {
+    const link = el("a", { href: "/export/" + file.token, download: file.name });
+    link.click();
+    exportResult("green", `✓ ${file.name} (${size}) was handed to your browser. Look in its downloads.`);
+  };
+  if (!file.uncleaned.length) return download();
+  exportResult("amber", el("p", { textContent: `The app could not clean ${file.uncleaned.length === 1 ? "this video" : "these videos"}, so the copy may contain location details: ${file.uncleaned.map((t) => `“${t}”`).join(", ")}.` }),
+    el("button", { type: "button", className: "btn btn-secondary", textContent: "Download anyway", onclick: download }), " ",
+    el("button", { type: "button", className: "btn btn-ghost", textContent: "Cancel", onclick: () => { $("export-result").hidden = true; $("btn-export").focus(); } }));
+});
+const printText = () => runExport(async (ids) => {
+  const texts = await post("/api/export/text", { ids });
+  if (!texts.length) throw new Error("There are no entries to print.");
+  $("print-area").replaceChildren(...texts.map((e) => el("article", {}, el("h1", { textContent: e.title }),
+    el("p", { className: "print-date", textContent: new Date(e.date).toLocaleString([], { dateStyle: "full", timeStyle: "short" }) }),
+    el("div", { className: "print-text", textContent: e.text }), ...e.notes.map((textContent) => el("p", { className: "print-note", textContent })))));
+  document.body.classList.add("printing");
+  $("export-result").hidden = true;
+  window.print();
+});
+window.addEventListener("afterprint", () => { document.body.classList.remove("printing"); $("print-area").replaceChildren(); });
+
 function setSpeed(value) {
   $("video").defaultPlaybackRate = $("video").playbackRate = value;
   document.querySelectorAll(".speed").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.speed) === value)));
@@ -1071,6 +1138,12 @@ $("btn-date-cancel").onclick = closeDate;
 $("date-box").onkeydown = (e) => { if (e.key === "Escape") closeDate(); else if (e.key === "Enter" && e.target.id === "date-input") saveDate($("date-input").value); };
 $("btn-delete").onclick = askDelete;
 $("btn-trash").onclick = openTrash;
+$("btn-export-all").onclick = () => openExport(null);
+$("btn-export-entry").onclick = () => openExport(current);
+$("btn-export-back").onclick = () => openEntry(exporting.id);
+$("btn-export").onclick = exportFile;
+$("btn-print").onclick = printText;
+$("export-kind").onchange = renderExport;
 $("btn-empty").onclick = askEmpty;
 $("trash-days").onchange = () => changeTrash("/api/trash/days", { days: Number($("trash-days").value), confirmed: [] });
 $("trash-box").onkeydown = (e) => { if (e.key === "Escape") cancelTrashBox(); };

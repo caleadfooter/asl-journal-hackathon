@@ -152,3 +152,19 @@ ins { color: #6ee7b7; text-decoration: underline 2px; text-underline-offset: 3px
 .add-result { display: inline-block; margin-left: 8px; }
 .date-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 input { color-scheme: dark; }
+
+fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 14px 0; padding: 8px 14px 12px; }
+legend { font-weight: 600; padding: 0 6px; }
+fieldset label { display: flex; gap: 10px; align-items: baseline; font-weight: 400; font-size: 1rem; margin: 8px 0; overflow-wrap: anywhere; }
+#export-result { margin: 12px 0 0; }
+#print-area { display: none; }
+@media print {
+  body.printing { background: #fff; color: #000; font: 12pt/1.5 Georgia, "Times New Roman", serif; }
+  body.printing > * { display: none !important; }
+  body.printing > #print-area { display: block !important; }
+  #print-area article + article { margin-top: 24pt; border-top: 1pt solid #999; padding-top: 18pt; }
+  #print-area h1 { font-size: 17pt; margin: 0; break-after: avoid; }
+  .print-date { margin: 2pt 0 10pt; color: #444; break-after: avoid; }
+  .print-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .print-note { font-size: 9.5pt; font-style: italic; color: #444; margin: 8pt 0 0; }
+}

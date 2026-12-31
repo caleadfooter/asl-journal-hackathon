@@ -84,6 +84,7 @@ Our clips were short (32 and 40 seconds), so we did not test the long-video clai
 - **Write an entry**, on the New entry screen, starts an entry with no video. Nothing is sent to Sign-Speak. **Add a video**, in that entry, adds one later and keeps your text.
 - **Change date**, at the top of an entry, moves it to another day.
 - **Search**, above the list of entries, finds words in titles, journal text and translations, and dates such as "Dec 30".
+- **Export or print** gives you the text only, or complete data with the videos. It can also print the text.
 - **Deleted entries**, under the list, shows what you deleted. **Restore** brings an entry back. **Empty trash** removes them for good, after asking. Automatic removal after 7, 30 or 90 days is off until you choose it.
 
 To delete an entry, open it and press **Delete entry** under your journal text. The app asks first and moves the entry to `data/trash/`. **Undo** brings it back.

@@ -1,5 +1,6 @@
 """Offline tests: python -m unittest discover tests. A fake API on 127.0.0.1; no key, no internet."""
 import http.client
+import io
 import json
 import re
 import sys
@@ -8,6 +9,7 @@ import threading
 import time
 import unittest
 import uuid
+import zipfile
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -670,6 +672,72 @@ class ServerTests(Base):
         self.assertEqual(entry["date"], created)
         self.assertNotIn("\ndate:", entry["markdown"])
         self.assertEqual(self.ask("POST", url + "/date", {"date": created[:16]})[1]["date"], created)
+
+    def exported(self, ids, kind):
+        reply = self.ask("POST", "/api/export", {"ids": ids, "kind": kind})[1]
+        res, raw = self.ask("GET", "/export/" + reply["token"])
+        self.assertEqual((res.status, len(raw)), (200, reply["size"]))
+        self.assertIn("attachment", res.getheader("Content-Disposition"))
+        self.assertEqual(self.ask("GET", "/export/" + reply["token"])[0].status, 404)  # not kept
+        self.assertEqual(list(self.journal.outbox.iterdir()), [])
+        return reply, raw
+
+    def test_export_text_only(self):
+        a, b = self.written("caf\u00e9 words", title="One/..\\: \u2605")["id"], self.new()
+        self.ask("POST", f"/api/entries/{a}/date", {"date": "2001-02-03T04:05"})
+        self.translate(b)
+        self.finish(b)
+        self.ask("POST", f"/api/entries/{b}/save", {"title": "Two", "text": "video A", "base": "iris.5.glance"})
+        gone = self.trashed()
+        reply, raw = self.exported(None, "text")
+        text = raw.decode("utf-8")
+        self.assertRegex(text, r"(?s)^One/.*2001-02-03 04:05.*caf\u00e9 words.*Two.*Sign-Speak draft, not edited.*video A")
+        self.assertNotIn(gone, text)
+        self.assertRegex(reply["name"], r"^ASL Journal \d{4}-\d\d-\d\d\.txt$")
+        reply, raw = self.exported([a], "text")
+        self.assertEqual(reply["name"], "2001-02-03 One.txt")
+        self.assertNotIn("Two", raw.decode("utf-8"))
+        self.assertEqual([e["title"] for e in self.ask("POST", "/api/export/text", {"ids": [b]})[1]], ["Two"])
+
+    def test_export_complete_data_and_nothing_else(self):
+        located = FTYP + box(b"moov", box(b"udta", b"GPS+33.5") + track(b"vide")) + box(b"mdat", b"A" * 5000)
+        a, b, c = self.new(located), self.new(FTYP + box(b"moov", track(b"meta")) + box(b"mdat", b"GPS")), self.written()["id"]
+        self.translate(a)
+        self.finish(a)
+        self.ask("POST", f"/api/entries/{a}/save", {"title": "Clean", "text": "video B", "base": "iris.5.glance"})
+        self.ask("POST", f"/api/entries/{b}/save", {"title": "Phone", "text": ""})
+        self.trashed()
+        self.journal.settings.write_text('{"trash_days": 7}')
+        before = {p: p.read_bytes() for p in self.journal.entries.rglob("*") if p.is_file()}
+        reply, raw = self.exported(None, "complete")
+        self.assertEqual(reply["uncleaned"], ["Phone"])
+        self.assertEqual({p: p.read_bytes() for p in self.journal.entries.rglob("*") if p.is_file()}, before)
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            files = {n: z.read(n) for n in z.namelist()}
+        self.assertEqual({n.split(" (")[0].split(" ", 1)[-1] + "|" + n.split("/", 1)[-1] for n in files if "/" in n}, {
+            "Clean|entry.md", "Clean|original.mp4", "Clean|transcript.txt", "Clean|changes.diff", "Clean|machine/iris.5.glance.json",
+            "Phone|entry.md", "Phone|original.mp4", "Rain|entry.md", "Rain|transcript.txt"})
+        self.assertIn(b"Phone", files["README.txt"])
+        clean = next(v for n, v in files.items() if "Clean" in n and n.endswith(".mp4"))
+        self.assertNotIn(b"GPS", clean)
+        self.assertEqual(len(clean), len(located))
+        everything = b"".join(files.values())
+        state = json.loads((self.journal.entries / a / "api-state.json").read_text())
+        for secret in (KEY, state["file_id"], *state["runs"]["iris.5.glance"].values(), "seg_1", "trash_days", "idempotency", "consent"):
+            self.assertNotIn(secret.encode(), everything)
+
+    def test_export_refuses_bad_requests(self):
+        self.assertEqual(self.ask("POST", "/api/export", {"ids": None, "kind": "text"})[0].status, 400)  # nothing to export
+        a = self.new()
+        for body, status in (({"ids": [], "kind": "text"}, 400), ({"ids": [a], "kind": "all"}, 400), ({"ids": ["../x"], "kind": "text"}, 404),
+                             ({"ids": a, "kind": "text"}, 400), ({"ids": [5], "kind": "complete"}, 400)):
+            self.assertEqual(self.ask("POST", "/api/export", body)[0].status, status)
+        for path in ("/export/", "/export/../entries", "/export/" + "0" * 32):
+            self.assertEqual(self.ask("GET", path)[0].status, 404)
+        with mock.patch.object(server.shutil, "copyfile", side_effect=OSError):
+            self.assertEqual(self.ask("POST", "/api/export", {"ids": [a], "kind": "complete"})[0].status, 500)
+        self.assertEqual(list(self.journal.outbox.iterdir()), [])
+        self.exported([a], "complete")  # still works afterwards
 
     def test_trash_list_is_empty_without_a_folder_and_needs_our_host(self):
         self.assertEqual(self.ask("GET", "/api/trash")[1]["entries"], [])

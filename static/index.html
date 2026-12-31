@@ -32,6 +32,7 @@
       </div>
       <ul id="entries"></ul>
       <p id="no-entries" class="muted" hidden>No entries yet.</p>
+      <button type="button" id="btn-export-all" class="btn btn-ghost">Export or print</button>
       <button type="button" id="btn-trash" class="btn btn-ghost">Deleted entries</button>
     </nav>
 
@@ -86,6 +87,28 @@
         <div id="trash-result" class="banner" role="status" hidden></div>
         <ul id="trash" class="trash"></ul>
         <p id="no-trash" class="muted" hidden>No deleted entries.</p>
+      </section>
+
+      <section id="export-view" class="card" aria-labelledby="export-title" hidden>
+        <h1 id="export-title">Export and print</h1>
+        <fieldset id="export-scope">
+          <legend>Which entries?</legend>
+          <label id="scope-one"><input type="radio" name="scope" value="one"> <span id="scope-one-name"></span></label>
+          <label><input type="radio" name="scope" value="all"> <span id="scope-all-name"></span></label>
+        </fieldset>
+        <fieldset id="export-kind">
+          <legend>What to include?</legend>
+          <label><input type="radio" name="kind" value="text" checked> <span><strong>Text only.</strong> One text file with dates, titles and journal text. No videos.</span></label>
+          <label><input type="radio" name="kind" value="complete"> <span><strong>Complete data.</strong> A ZIP file with the videos, journal text, Sign-Speak's translations and your changes.</span></label>
+        </fieldset>
+        <p id="export-note" class="notice" hidden>The videos are included. A video you uploaded can carry location details. The app blanks location, camera and date tags in the copies where it can, and tells you which it could not. Anyone who has the file can watch the videos.</p>
+        <p class="small muted">Deleted entries are not included.</p>
+        <div class="row">
+          <button type="button" id="btn-export" class="btn btn-primary">Download</button>
+          <button type="button" id="btn-print" class="btn btn-secondary">Print the text</button>
+          <button type="button" id="btn-export-back" class="btn btn-ghost">Back</button>
+        </div>
+        <div id="export-result" class="banner" role="status" hidden></div>
       </section>
 
       <section id="entry-view" aria-labelledby="entry-heading" hidden>
@@ -175,7 +198,7 @@
               <p id="changes-key" class="small muted"><del>Struck through</del>: removed. <ins>Underlined</ins>: added.</p>
             </section>
             <p class="small">This entry's file: <code id="path"></code></p>
-            <div class="row"><button type="button" id="btn-delete" class="btn btn-ghost">Delete entry</button></div>
+            <div class="row"><button type="button" id="btn-export-entry" class="btn btn-ghost">Export or print</button> <button type="button" id="btn-delete" class="btn btn-ghost">Delete entry</button></div>
             <section id="delete-box" class="banner rose" aria-labelledby="delete-title" hidden>
               <h3 id="delete-title"></h3>
               <p id="delete-what"></p>
@@ -203,6 +226,7 @@
       </section>
     </main>
   </div>
+  <div id="print-area"></div>
   <script src="app.js"></script>
 </body>
 </html>

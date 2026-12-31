@@ -17,10 +17,11 @@ import stat
 import sys
 import threading
 import time
+import zipfile
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import signspeak
 from signspeak import ApiError, MODELS, read_json, write_json
@@ -30,7 +31,7 @@ STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
           "/style.css": ("style.css", "text/css")}
 ENTRY_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}")
 REV = re.compile(r"[\w-]{8,64}")
-BUILD = 10  # raise together with BUILD in static/app.js when the two must match
+BUILD = 11  # raise together with BUILD in static/app.js when the two must match
 TRASH_DAYS = (0, 7, 30, 90)  # 0: never removed by itself
 MAX_VIDEO = 500 * 1024 * 1024
 MAX_JSON = 1024 * 1024
@@ -57,6 +58,11 @@ def count_words(parts, kind):
 
 def plural(n):
     return f"{n} word{'' if n == 1 else 's'}"
+
+
+def safe_name(title):
+    """A title as part of a file name on any system."""
+    return " ".join(re.sub(r"[^\w\- ]", " ", title).split())[:60].strip() or "Entry"
 
 
 def entry_date(meta):
@@ -138,6 +144,8 @@ class Journal:
         self.entries.mkdir(parents=True, exist_ok=True)
         self.trash = Path(data) / "trash"
         self.settings = Path(data) / "settings.json"
+        self.outbox = Path(data) / "export-temp"
+        self.exports, self.exporting = {}, False  # token -> file name
         self.busy = set()  # entries being removed for good
         self.client_factory = client_factory
         self.stand_in = stand_in
@@ -410,24 +418,19 @@ class Journal:
         return lines
 
     @staticmethod
-    def write_changes(folder, changes):
-        """Writes changes.diff and returns the Changes section for entry.md."""
-        path = folder / "changes.diff"
+    def compose_changes(meta, changes):
+        """The text of changes.diff, and the Changes section for entry.md."""
         if changes is None:
-            path.unlink(missing_ok=True)
-            return []
+            return None, []
         marks = {"same": "{}", "removed": "[-{}-]", "added": "{{+{}+}}"}
         body = " ".join(marks[op].format(text) for op, text in changes["parts"])
         count = f"{plural(changes['removed'])} removed, {plural(changes['added'])} added" \
             if changes["removed"] or changes["added"] else "No changes"
-        stand_in = read_json(folder / "meta.json")["stand_in"]
-        name = "Stand-in translation" if stand_in else "Sign-Speak's translation"
-        tmp = folder / "changes.tmp"
+        name = "Stand-in translation" if meta["stand_in"] else "Sign-Speak's translation"
         exact = f", {changes['completed']}" if changes["completed"] else ""
-        tmp.write_bytes((f"--- {name} by {changes['model']}{exact} ({changes['file']})\n"
-                         "+++ My journal entry (transcript.txt)\n"
-                         f"# Word diff: [-removed-] {{+added+}}. {count}.\n\n{body}\n").encode("utf-8"))
-        signspeak.replace(tmp, path)
+        diff = (f"--- {name} by {changes['model']}{exact} ({changes['file']})\n"
+                "+++ My journal entry (transcript.txt)\n"
+                f"# Word diff: [-removed-] {{+added+}}. {count}.\n\n{body}\n")
 
         def plain(text):  # shown as written, not as Markdown or HTML
             return re.sub(r"([\\`*_~\[\]#|])", r"\\\1", text).replace("&", "&amp;").replace("<", "&lt;")
@@ -436,12 +439,24 @@ class Journal:
         if count != "No changes":
             lines += [" ".join(marks[op].format(plain(text)) for op, text in changes["parts"]), "",
                       "Struck through: removed. Underlined: added.", ""]
-        return lines + ["[Diff file](changes.diff)", ""]
+        return diff, lines + ["[Diff file](changes.diff)", ""]
 
-    def write_markdown(self, folder):
+    def unedited(self, meta, folder, machine, words):
+        """The translation these words still are, word for word, or None.
+
+        Words written by hand are never called a draft, even if a translation says the same."""
+        if meta.get("base", "not recorded") is None:
+            return None
+        base = self.base(meta, folder)
+        return next((m for m in sorted(machine, key=lambda m: m["requested"] != base)
+                     if m["text"].strip() and m["text"].split() == words.split()), None)
+
+    def compose(self, folder, exported=False):
+        """entry.md and changes.diff as text. Writes nothing."""
         meta = read_json(folder / "meta.json")
         text = folder / "transcript.txt"
         title = meta["title"] or "Untitled entry"
+        diff = None
         lines = ["---", f"title: {json.dumps(title, ensure_ascii=False)}", *([f"date: {meta['date']}"] if meta.get("date") else []), f"created: {meta['created']}",
                  *([f"edited: {meta['edited']}"] if meta.get("edited") else []),
                  *(["stand_in: true"] if meta["stand_in"] else []), "---", "", f"# {title}", ""]
@@ -452,16 +467,13 @@ class Journal:
         machine = self.machine(folder)
         if text.exists():
             words = text.read_text(encoding="utf-8")
-            base = self.base(meta, folder)
-            # Words written by hand are never called a draft, even if a translation says the same.
-            draft = None if meta.get("base", "not recorded") is None else next((m for m in sorted(machine, key=lambda m: m["requested"] != base)
-                          if m["text"].strip() and m["text"].split() == words.split()), None)
-            changes = self.changes(meta, folder)
+            draft = self.unedited(meta, folder, machine, words)
+            diff, changes = self.compose_changes(meta, self.changes(meta, folder))
             lines += [f"## Journal entry ({'stand-in' if meta['stand_in'] else 'Sign-Speak'} draft, not edited)\n\nSaved exactly as `{draft['model']}` wrote it. "
                       "It may be wrong." if draft else "## My journal entry", "",
                       words, "", "[Journal entry text](transcript.txt)", ""]
             lines += self.added_note(meta, machine, words)
-            lines += self.write_changes(folder, changes)
+            lines += changes
         else:
             lines += ["## My journal entry", "", "_Not written yet._", ""]
         for item in machine:
@@ -470,10 +482,136 @@ class Journal:
                       else "## Sign-Speak's translation (unchanged)", "",
                       f"Model: `{item['model']}`, {source}, {item['completed']}. It may be wrong.", "",
                       *["> " + line for line in item["text"].splitlines()], "",
-                      f"[Untouched reply]({item['file']})", ""]
-        tmp = folder / "entry.tmp"
-        tmp.write_bytes("\n".join(lines).encode("utf-8"))
-        signspeak.replace(tmp, folder / "entry.md")
+                      f"[{'Text and times as data' if exported else 'Untouched reply'}]({item['file']})", ""]
+        return "\n".join(lines), diff
+
+    def write_markdown(self, folder):
+        markdown, diff = self.compose(folder)
+        if diff is None:
+            (folder / "changes.diff").unlink(missing_ok=True)
+        for name, text in (("changes", diff), ("entry", markdown)):
+            if text is not None:
+                tmp = folder / f"{name}.tmp"
+                tmp.write_bytes(text.encode("utf-8"))
+                signspeak.replace(tmp, folder / ("changes.diff" if name == "changes" else "entry.md"))
+
+    # ---- Export. Only what is listed here is ever copied: no key, API state, settings or IDs from Sign-Speak. ----
+
+    def chosen(self, ids):
+        """The folders to export, oldest first. None means every entry; the trash is never included."""
+        if ids is not None and (not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids)):
+            raise Problem(400, "Choose what to export.")
+        return [self.folder(e["id"]) for e in reversed(self.list())] if ids is None else [self.folder(i) for i in ids]
+
+    def text_entries(self, ids):
+        """The words of each entry, for the text file and for printing."""
+        found = []
+        with self.lock:
+            for folder in self.chosen(ids):
+                meta, path, machine = read_json(folder / "meta.json"), folder / "transcript.txt", self.machine(folder)
+                words = path.read_text(encoding="utf-8") if path.exists() else ""
+                draft, notes = self.unedited(meta, folder, machine, words), []
+                if meta["stand_in"] and machine:
+                    notes.append("Stand-in entry. Any translation here is made up, not from Sign-Speak.")
+                if draft:
+                    notes.append(f"{'Stand-in' if meta['stand_in'] else 'Sign-Speak'} draft, not edited ({draft['model']}). It may be wrong.")
+                notes += [line.strip("_").replace("`", "") for line in self.added_note(meta, machine, words) if line]
+                if meta["video"]:
+                    notes.append("This entry has a signed video, which is not included here.")
+                found.append({"id": folder.name, "title": meta["title"] or "Untitled entry", "date": entry_date(meta),
+                              "text": words.strip() or "(Nothing written yet.)", "notes": notes})
+        return found
+
+    def export(self, ids, kind):
+        """Builds one file to download. Returns its token, and the videos that could not be cleaned."""
+        if kind not in ("text", "complete"):
+            raise Problem(400, "Choose text only or complete data.")
+        with self.lock:
+            if self.exporting:
+                raise Problem(409, "Another export is being prepared. Wait for it to finish.")
+            self.exporting = True
+        path = None
+        try:
+            self.clear_exports()
+            texts = self.text_entries(ids)
+            if not texts:
+                raise Problem(400, "There are no entries to export.")
+            self.outbox.mkdir(exist_ok=True)
+            token = secrets.token_hex(16)
+            path = self.outbox / token
+            stem = f"{texts[0]['date'][:10]} {safe_name(texts[0]['title'])}" if ids and len(ids) == 1 \
+                else f"ASL Journal {datetime.now():%Y-%m-%d}"
+            uncleaned = []
+            if kind == "text":
+                path.write_bytes(self.text_file(texts).encode("utf-8"))
+            else:
+                self.zip_file(path, texts, uncleaned)
+            self.exports[token] = f"{stem}{'.txt' if kind == 'text' else '.zip'}"
+            return {"token": token, "name": self.exports[token], "size": path.stat().st_size, "uncleaned": uncleaned}
+        except OSError as error:
+            if path:
+                path.unlink(missing_ok=True)
+            raise Problem(500, f"The export could not be written ({type(error).__name__}). Check the free space on this disk.") from None
+        finally:
+            self.exporting = False
+
+    @staticmethod
+    def text_file(texts):
+        parts = []
+        for e in texts:
+            head = [e["title"], e["date"][:16].replace("T", " "), *(f"[{note}]" for note in e["notes"])]
+            parts.append("\n".join(head) + "\n\n" + e["text"] + "\n")
+        return ("\n" + "-" * 60 + "\n\n").join(parts)
+
+    def zip_file(self, path, texts, uncleaned):
+        with zipfile.ZipFile(path, "x", zipfile.ZIP_DEFLATED) as out:
+            videos = 0
+            for e in texts:
+                with self.lock:
+                    folder = self.folder(e["id"])
+                    video = read_json(folder / "meta.json")["video"]
+                    markdown, diff = self.compose(folder, exported=True)
+                    text = folder / "transcript.txt"
+                    inside = f"{e['date'][:10]} {safe_name(e['title'])} ({e['id'][-8:]})/"
+                    out.writestr(inside + "entry.md", markdown)
+                    if text.exists():
+                        out.writestr(inside + "transcript.txt", text.read_bytes())
+                    if diff is not None:
+                        out.writestr(inside + "changes.diff", diff)
+                    for m in self.machine(folder):
+                        public = {k: m[k] for k in ("stand_in", "model", "completed", "text", "segments")}
+                        out.writestr(inside + m["file"], json.dumps(public, indent=2, ensure_ascii=False))
+                if video:
+                    videos += 1
+                    copy = self.outbox / f"{path.name}.video"
+                    try:
+                        shutil.copyfile(folder / video, copy)
+                        try:
+                            signspeak.scrub(copy)
+                        except ApiError:
+                            shutil.copyfile(folder / video, copy)
+                            uncleaned.append(e["title"])
+                        out.write(copy, inside + video, zipfile.ZIP_STORED)
+                    finally:
+                        copy.unlink(missing_ok=True)
+            note = ["ASL Journal export", "", f"{len(texts)} {'entry' if len(texts) == 1 else 'entries'}, {videos} "
+                    f"{'video' if videos == 1 else 'videos'}. Start with entry.md in each folder.",
+                    "Location, camera and date tags were blanked in the video copies. The picture and sound were not checked."]
+            if uncleaned:
+                note += ["", "These videos could not be cleaned, so they are copied as they are and may contain location details:",
+                         *(f"- {title}" for title in uncleaned)]
+            out.writestr("README.txt", "\n".join(note) + "\n")
+
+    def clear_exports(self):
+        """Removes prepared files that were not downloaded. Only files this app named."""
+        self.exports.clear()
+        if self.outbox.is_dir() and not is_link(self.outbox):
+            for path in self.outbox.iterdir():
+                if re.fullmatch(r"[0-9a-f]{32}(\.video)?", path.name):
+                    try:
+                        path.unlink()
+                    except OSError:
+                        pass  # still being downloaded; removed next time
 
     def translate(self, entry_id, model, check=False, seen=0):
         """seen: how many results from this model the page showed when the button was pressed."""
@@ -825,6 +963,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(journal.trash_state())
         elif match := re.fullmatch(r"/api/entries/([^/]+)", path):
             self.reply(journal.view(match[1]))
+        elif match := re.fullmatch(r"/export/([0-9a-f]{32})", path):
+            self.send_export(match[1])
         elif match := re.fullmatch(r"/video/([^/]+)", path):
             folder = journal.folder(match[1])
             video = read_json(folder / "meta.json")["video"]
@@ -833,6 +973,21 @@ class Handler(BaseHTTPRequestHandler):
             self.send_video(folder / video)
         else:
             raise Problem(404, "Not found.")
+
+    def send_export(self, token):
+        journal = self.server.journal
+        name, path = journal.exports.get(token), journal.outbox / token
+        if not name or not path.is_file():
+            raise Problem(404, "This export is no longer here. Prepare it again.")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip" if name.endswith(".zip") else "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(path.stat().st_size))
+        self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(name)}")
+        self.end_headers()
+        with path.open("rb") as source:
+            shutil.copyfileobj(source, self.wfile, 1 << 18)
+        journal.exports.pop(token, None)  # it was sent completely, so the copy is not kept
+        path.unlink(missing_ok=True)
 
     def send_video(self, path):
         """Supports byte ranges; without them the browser cannot seek."""
@@ -888,6 +1043,13 @@ class Handler(BaseHTTPRequestHandler):
         journal = self.server.journal
         if path == "/api/entries":
             self.reply(journal.view(journal.create(self.rfile, self.length(MAX_VIDEO))), 201)
+            return
+        if path == "/api/export/text":
+            self.reply(journal.text_entries(self.body().get("ids")))
+            return
+        if path == "/api/export":
+            body = self.body()
+            self.reply(journal.export(body.get("ids"), body.get("kind")))
             return
         if path == "/api/trash/sweep":
             self.body()
@@ -964,6 +1126,7 @@ def main():
     except OSError:
         sys.exit(f"Port {args.port} is in use. Try --port {args.port + 1}.")
     try:
+        journal.clear_exports()
         gone = len(journal.sweep()["removed"])
         if gone:
             print(f"Removed {gone} old {'entry' if gone == 1 else 'entries'} from the trash, as set in Deleted entries.")

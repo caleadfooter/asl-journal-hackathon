@@ -42,6 +42,14 @@ Sign-Speak's translation never changes. **Edit this translation** puts it in **M
 
 **Search** looks through titles, journal text, Sign-Speak's translations and dates, on your computer only. An entry matches when it has every word you type.
 
+**Export or print**, for one entry or all of them:
+
+- **Text only** is one text file with dates, titles and journal text.
+- **Complete data** is a ZIP file with the videos, journal text, Sign-Speak's translations and your changes. The app blanks location, camera and date tags in the video copies where it can, and names any it could not clean before you download.
+- **Print the text** uses a plain layout.
+
+An export never holds your key, API records, settings or deleted entries.
+
 **If a save fails**, the app says so beside **Save entry**, keeps your words in the browser, and saves them when the server is back. If the entry was changed in another window, nothing is replaced until you choose what to keep.
 
 On macOS and Linux the command may be `python3`.
