@@ -32,9 +32,15 @@ You need Python 3.10 or newer, a current Chrome or Edge, and a Sign-Speak API ke
 3. Start the app: `python server.py`
 4. Open http://127.0.0.1:8765
 
-Press **Record with webcam**, sign, stop, review, then **Use this video**. Read the notice beside the button, then press **Translate to English**. Pressing it is your agreement to send the video. This can take a few minutes; a timer and the current step show that it is working. The English goes into **My journal entry** as a machine draft, unless you have already written there. Correct it, then press **Save entry**. If you save it unedited, `entry.md` says so.
+Press **Record with webcam**, sign, stop, review, then **Use this video**. Read the notice beside the button, then press **Translate to English**. Pressing it is your agreement to send the video. This can take a few minutes; a timer and the current step show that it is working. The English goes into **My journal entry** as a machine draft, unless you have already written there. Correct it; your changes save by themselves about a second after you stop typing. Press **Save entry** to save at once, or to keep the draft unedited; `entry.md` then says it is an unedited machine draft.
 
-Sign-Speak's translation never changes. **Edit this translation** puts it in **My journal entry**, and asks first if other words are there. After saving, **What you changed** shows removed words struck through and added words underlined. The same record is in `entry.md` and in `changes.diff`, compared with the translation your journal entry started from. Spacing changes are not counted. **Upload a video** takes an MP4, MOV or WebM file instead.
+Sign-Speak's translation never changes. **Edit this translation** puts it in **My journal entry**, and asks first if other words are there. Once saved, **What you changed** shows removed words struck through and added words underlined. The same record is in `entry.md` and in `changes.diff`, compared with the translation your journal entry started from. Spacing changes are not counted. **Upload a video** takes an MP4, MOV or WebM file instead.
+
+**Write an entry** starts an entry with a title and text only. It has no video or translation, and it never contacts Sign-Speak.
+
+**Search** looks through titles, journal text, Sign-Speak's translations and dates, on your computer only. An entry matches when it has every word you type.
+
+**If a save fails**, the app says so beside **Save entry**, keeps your words in the browser, and saves them when the server is back. If the entry was changed in another window, nothing is replaced until you choose what to keep.
 
 On macOS and Linux the command may be `python3`.
 
@@ -47,7 +53,8 @@ To look around without a key, run `python server.py --stand-in`. Every translati
 - Webcam recordings have no sound. An uploaded video that has sound is sent with it.
 - Before upload, the app makes a temporary copy and blanks descriptive metadata in the MP4, MOV or WebM file, such as location, camera and date tags. If it cannot follow the file, or finds an extra data track (some phone and action camera videos have one), it refuses and sends nothing. It does not inspect the picture, the sound or data hidden inside them. Your original is not changed, so it may still contain your location.
 - **Delete the copy at Sign-Speak** removes the uploaded file. Sign-Speak says the bytes are purged within 14 days.
-- Entries are in `data/entries/`. **Delete entry** asks first, then moves the entry to `data/trash/`; **Undo** brings it back. To remove it for good, delete its folder in `data/trash/`. To bring it back later, move the folder back to `data/entries/`. If Sign-Speak still has a copy of the video, you can delete that at the same time.
+- Words that are not saved yet are also kept in this browser's storage, and removed from it once they are saved.
+- Entries are in `data/entries/`. **Delete entry** asks first, then moves the entry to `data/trash/`; **Undo**, or **Restore** in **Deleted entries**, brings it back. To remove it for good, delete its folder in `data/trash/`. If Sign-Speak still has a copy of the video, you can delete that at the same time.
 
 ## How it uses the Sign-Speak API
 

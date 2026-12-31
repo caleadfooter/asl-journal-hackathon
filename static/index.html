@@ -24,8 +24,15 @@
   <div class="layout">
     <nav class="card sidebar" aria-labelledby="entries-title">
       <h2 id="entries-title">Entries</h2>
+      <div id="search-box" role="search" hidden>
+        <label for="search">Search</label>
+        <input type="text" id="search" autocomplete="off" placeholder="Words or a date">
+        <p id="search-status" class="small" role="status"></p>
+        <button type="button" id="btn-clear-search" class="btn btn-ghost" hidden>Clear search</button>
+      </div>
       <ul id="entries"></ul>
       <p id="no-entries" class="muted" hidden>No entries yet.</p>
+      <button type="button" id="btn-trash" class="btn btn-ghost">Deleted entries</button>
     </nav>
 
     <main id="main" tabindex="-1">
@@ -50,13 +57,24 @@
           <input type="file" id="file" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm" hidden>
         </div>
         <p class="muted small">Webcam recordings have no sound. An uploaded video keeps its sound, and Translate sends it too.</p>
+        <div class="row write-row">
+          <span>No video this time?</span>
+          <button type="button" id="btn-write" class="btn btn-ghost">Write an entry</button>
+        </div>
+      </section>
+
+      <section id="trash-view" class="card" aria-labelledby="trash-title" hidden>
+        <h1 id="trash-title" tabindex="-1">Deleted entries</h1>
+        <p>These entries are in <code id="trash-folder"></code>, in the app's folder. <strong>Restore</strong> puts one back in your entries. To remove one for good, delete its folder there.</p>
+        <ul id="trash" class="trash"></ul>
+        <p id="no-trash" class="muted" hidden>No deleted entries.</p>
       </section>
 
       <section id="entry-view" aria-labelledby="entry-heading" hidden>
         <h1 id="entry-heading" class="sr-only">Journal entry</h1>
         <p id="entry-stand-in" class="banner amber" hidden><strong>Stand-in entry.</strong> The translation below is made up, not from Sign-Speak.</p>
-        <div class="columns">
-          <div class="card">
+        <div id="columns" class="columns">
+          <div id="video-card" class="card">
             <h2>1. Original video</h2>
             <video id="video" controls playsinline aria-label="Original signed video"></video>
             <p id="video-problem" class="muted small" hidden>This browser cannot play this video. The original is still saved and can still be translated.</p>
@@ -93,7 +111,7 @@
           </div>
 
           <div class="card">
-            <h2>3. My journal entry <span id="save-state" class="badge"></span></h2>
+            <h2><span id="step-3">3. </span>My journal entry</h2>
             <label for="title">Title</label>
             <input type="text" id="title" maxlength="200" placeholder="Untitled entry">
             <label for="text">Write or edit your journal entry here</label>
@@ -101,9 +119,20 @@
             <textarea id="text" rows="12" placeholder="Write your journal entry, or translate your video and the English appears here."></textarea>
             <div class="row">
               <button type="button" id="btn-save" class="btn btn-primary">Save entry</button>
-              <span class="muted small">or Ctrl+S</span>
+              <span id="save-state" class="badge"></span>
+              <span class="muted small">Saves by itself as you write</span>
             </div>
             <p id="save-result" class="banner" role="status" hidden></p>
+            <section id="conflict" class="result" aria-labelledby="conflict-heading" hidden>
+              <h3 id="conflict-heading">The version saved elsewhere</h3>
+              <p id="conflict-title" class="small muted"></p>
+              <p id="conflict-text"></p>
+              <div class="row">
+                <button type="button" id="btn-use-both" class="btn btn-secondary">Keep both texts</button>
+                <button type="button" id="btn-use-mine" class="btn btn-secondary">Keep mine only</button>
+                <button type="button" id="btn-use-saved" class="btn btn-secondary">Keep the saved one only</button>
+              </div>
+            </section>
             <section id="changes" class="result" aria-labelledby="changes-title" hidden>
               <h3 id="changes-title">What you changed</h3>
               <p id="changes-count" class="small"></p>

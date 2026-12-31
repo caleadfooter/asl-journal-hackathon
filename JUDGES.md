@@ -66,7 +66,7 @@ Steps:
 6. Press **Record with webcam** and allow the camera. Press **Start recording**, sign, then press **Stop recording**. Or press **Upload a video** and choose a file.
 7. Watch it, then press **Use this video**. **Record again** starts over.
 8. Read the notice beside the button, then press **Translate to English**. Pressing it is your agreement to send the video.
-9. Correct the English under **Write or edit your journal entry here**, add a title, and press **Save entry**. Sign-Speak's translation cannot be edited; its **Edit this translation** button takes you to **My journal entry**.
+9. Correct the English under **Write or edit your journal entry here**, and add a title. Your changes save by themselves; the time appears beside **Save entry**. Press **Save entry** to save at once, or to keep the draft unedited. Sign-Speak's translation cannot be edited; its **Edit this translation** button takes you to **My journal entry**.
 
 **Which model?** Keep `iris.5.glance`, or choose another before step 8. A line under the selector describes your choice:
 
@@ -78,6 +78,12 @@ Steps:
 | `iris.5.gaze` | The slowest, but the most accurate on long video |
 
 Our clips were short (32 and 40 seconds), so we did not test the long-video claims.
+
+**More to try:**
+
+- **Write an entry**, on the New entry screen, starts an entry with no video. Nothing is sent to Sign-Speak.
+- **Search**, above the list of entries, finds words in titles, journal text and translations, and dates such as "Dec 30".
+- **Deleted entries**, under the list, shows what you deleted. **Restore** brings an entry back.
 
 To delete an entry, open it and press **Delete entry** under your journal text. The app asks first and moves the entry to `data/trash/`. **Undo** brings it back.
 
@@ -95,7 +101,8 @@ To stop the app, press Ctrl+C in the terminal.
 | Use this video | "Video saved." and the entry opens |
 | Translate | A box under the button with a timer and three steps: Upload, Check video, Translate |
 | Finished | "✓ Translation finished". The English is in **My journal entry**, marked as a machine draft |
-| Save | A green line under the button: "✓ Journal entry saved at" the time, and the file's location. Below it, **What you changed** compares your journal entry with Sign-Speak's translation |
+| Type in your journal entry | "Unsaved changes", then "Saved at" the time, about a second after you stop |
+| Save entry | A green line under the button: "✓ Journal entry saved at" the time, and the file's location. Below it, **What you changed** compares your journal entry with Sign-Speak's translation |
 
 **How long it takes:** translation can take a few minutes, so watch the timer. In our five real runs, Sign-Speak took about 35 to 45 seconds for clips of 32 and 40 seconds. Upload time depends on your connection.
 
@@ -110,6 +117,7 @@ Your entry is in `data/entries/`, in its own folder. `entry.md` links the video,
 - **"No API key found."** Stop the app, set the key again in the same terminal, and start the app from there.
 - **"Port 8765 is in use."** Run `python server.py --port 8766` and open http://127.0.0.1:8766.
 - **"The app was updated, but the server is still the old one."** Save your journal entry, stop the server with Ctrl+C, start it again, and reload the page.
+- **"Not saved."** Your words are kept in this browser. If the server stopped, start it again; saving is retried every few seconds. If the entry was changed in another window, choose what to keep.
 - **"This page is out of date."** Copy any unsaved text, then reload the page.
 - **"This video has data the app cannot check for location details."** Nothing was sent. Record with the webcam, or export the video again. Some phone videos cause this.
 
@@ -126,7 +134,7 @@ Your entry is in `data/entries/`, in its own folder. `entry.md` links the video,
 
 **Tested with the real Sign-Speak API:** the key check, upload, all four IRIS 5 models on one clip, a real webcam recording translated in the app and saved, and deleting an upload from the command line.
 
-**Tested without the API:** browser-recorded MP4 and WebM, uploading a file, keyboard use, wide and narrow screens, reduced motion, failure and resume, and offline tests (`python -m unittest discover tests`).
+**Tested without the API:** browser-recorded MP4 and WebM, uploading a file, written entries, search, automatic saving, deleting and restoring, keyboard use, wide and narrow screens, reduced motion, failure and resume, and offline tests (`python -m unittest discover tests`).
 
 **Tested on:** Windows 11 with Python 3.12 and Chromium-based browsers.
 

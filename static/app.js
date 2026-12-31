@@ -1,7 +1,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const BUILD = 4; // must match server.py
-const drafts = new Map(); // entry id -> unsaved { title, text, base }
+const BUILD = 5; // must match server.py
+const drafts = new Map(); // entry id -> words not saved yet: { title, text, base, parents }
 const polling = new Set();
 const arrived = new Set(); // entries whose translation finished while this page was open
 const offered = new Set(); // results already put in the box, so clearing it stays cleared
@@ -12,6 +12,7 @@ const MODEL_ABOUT = {
   "iris.5.view": "View: slower than Glance, but more accurate on long video.",
   "iris.5.gaze": "Gaze: the slowest, but the most accurate on long video.",
 };
+let boxRev = ""; // the saved version the title and text boxes were filled from
 let base = null; // the model whose draft the text box started from
 let asking = ""; // the result whose "replace my journal entry?" question is open
 let config = { models: [], max_video: 0 };
@@ -20,12 +21,16 @@ let camera = null, recorder = null, pending = null, clock = null, session = 0;
 
 async function api(path, options) {
   let res;
-  try { res = await fetch(path, options); } catch { throw new Error("The journal server is not running. Start it, then try again."); }
+  try { res = await fetch(path, options); } catch { throw Object.assign(new Error("The journal server is not running. Start it, then try again."), { status: 0 }); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Something went wrong.");
+  if (!res.ok) throw Object.assign(new Error(data.error || "Something went wrong."), { status: res.status });
   return data;
 }
-const post = (path, value) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) });
+function post(path, value) {
+  const body = JSON.stringify(value);
+  // keepalive lets a small save finish while the page closes; browsers limit its size
+  return api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: body.length < 20000 });
+}
 const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
@@ -55,16 +60,47 @@ fixDuration($("video"));
 fixDuration($("preview"));
 
 /* ---------- Entry list ---------- */
+let entries = [];
 async function refreshList() {
-  const entries = await api("/api/entries");
+  const mine = refreshList.count = (refreshList.count || 0) + 1;
+  const found = await take(null, () => api("/api/entries"));
+  if (mine !== refreshList.count) return; // a newer reply is coming
+  entries = found;
+  renderList();
+}
+
+// Search works here in the page, on this computer. Every word must be found somewhere in the entry.
+const fold = (text) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').toLowerCase();
+function dates(iso) {
+  const d = new Date(iso);
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return [when(iso), d.toLocaleDateString([], { dateStyle: "full" }), d.toLocaleDateString(), day].join("\n");
+}
+function matches(e, terms) {
+  const draft = drafts.get(e.id) || e;
+  const all = fold([draft.title, draft.text || "", e.translation || "", dates(e.created), e.title ? "" : "Untitled entry"].join("\n"));
+  return terms.every((t) => all.includes(t));
+}
+
+function renderList() {
+  const typed = $("search").value.trim(), terms = fold(typed).split(/\s+/).filter(Boolean);
+  const found = entries.filter((e) => matches(e, terms));
+  const focused = document.activeElement.closest && document.activeElement.closest("#entries button");
   $("no-entries").hidden = entries.length > 0;
-  $("entries").replaceChildren(...entries.map((e) => {
-    const status = drafts.has(e.id) ? "Unsaved changes" : e.saved ? "Saved" : e.translated ? "Translated, not saved" : "Video only";
+  $("search-box").hidden = !entries.length;
+  $("btn-clear-search").hidden = !typed;
+  setText("search-status", !typed ? "" : found.length ? `${found.length} of ${entries.length} entries match` : `No matches for “${typed}”.`);
+  $("entries").replaceChildren(...found.map((e) => {
+    const draft = drafts.get(e.id);
+    const status = problems.has(e.id) ? "Not saved, open to see why" : draft ? "Unsaved changes" : !e.video ? (e.saved ? "Written, saved" : "Written, empty")
+      : e.saved ? "Saved" : e.translated ? "Translated, not saved" : "Video only";
     const button = el("button", { type: "button", onclick: () => openEntry(e.id) },
       e.title || "Untitled entry", el("span", { textContent: `${when(e.created)} · ${status}` }));
+    button.dataset.id = e.id;
     if (current && current.id === e.id) button.setAttribute("aria-current", "true");
     return el("li", {}, button);
   }));
+  if (focused) { const same = $("entries").querySelector(`[data-id="${focused.dataset.id}"]`); if (same) same.focus(); }
 }
 
 /* ---------- New entry: record or import ---------- */
@@ -171,25 +207,63 @@ function okToLeave() {
   if (pending) { say("Use or discard this video first.", "rose"); return false; }
   return true;
 }
+function view(name) {
+  for (const id of ["new-view", "entry-view", "trash-view"]) $(id).hidden = id !== name;
+}
 function newEntry() {
   if (!$("new-view").hidden && !okToLeave()) return;
-  current = null;
+  leave();
   $("video").pause();
   resetStage();
   say("");
-  $("entry-view").hidden = true;
-  $("new-view").hidden = false;
+  view("new-view");
   $("main").focus();
   refreshList().catch((e) => say(e.message, "rose"));
 }
 
 /* ---------- One entry ---------- */
+async function writeEntry() {
+  if (!okToLeave()) return;
+  $("btn-write").disabled = true;
+  try {
+    const entry = await post("/api/written-entries", {});
+    $("search").value = "";
+    resetStage();
+    say("");
+    show(entry);
+    $("title").focus();
+  } catch (error) { say(error.message, "rose"); } finally { $("btn-write").disabled = false; }
+}
+
+// Leaving an entry saves it in the background. Its words stay in drafts until the server has them.
+function leave() {
+  if (current && !problems.has(current.id)) flush(current.id);
+  current = null;
+}
+
+// A reply that was read before a save finished is out of date, so ask again.
+async function take(id, request) {
+  while (true) {
+    const mark = savesDone;
+    const reply = await request();
+    if (mark === savesDone) return reply;
+    request = () => api(id ? "/api/entries/" + id : "/api/entries");
+  }
+}
+const savedElsewhere = (entry) => !drafts.has(entry.id) && entry.rev !== boxRev;
+function update(entry, refill = false) {
+  refill = refill || savedElsewhere(entry); // never leave older words in the box as if they were current
+  current = entry;
+  render(refill);
+}
+
 async function openEntry(id) {
   if (!$("new-view").hidden && !okToLeave()) return;
   const mine = ++openEntry.count;
   try {
-    const entry = await api("/api/entries/" + id);
+    const entry = await take(id, () => api("/api/entries/" + id));
     if (mine !== openEntry.count) return;
+    if (current && current.id !== id) leave();
     resetStage();
     say("");
     show(entry);
@@ -199,16 +273,21 @@ openEntry.count = 0;
 
 function show(entry) {
   const changed = !current || current.id !== entry.id;
+  const moved = !changed && savedElsewhere(entry);
   current = entry;
-  $("new-view").hidden = true;
-  $("entry-view").hidden = false;
+  view("entry-view");
   if (changed) {
     $("video-problem").hidden = true;
-    $("video").src = "/video/" + entry.id;
+    $("video-card").hidden = !entry.video;
+    $("columns").classList.toggle("solo", !entry.video);
+    $("step-3").hidden = !entry.video;
+    $("text").placeholder = entry.video ? "Write your journal entry, or translate your video and the English appears here." : "Write your journal entry.";
+    if (entry.video) $("video").src = "/video/" + entry.id;
+    else { $("video").removeAttribute("src"); $("video").load(); }
     setSpeed(1);
     $("main").focus();
   }
-  render(changed);
+  render(changed || moved);
   refreshList().catch(() => {});
   if (entry.job && entry.job.state === "running") poll(entry.id);
 }
@@ -216,22 +295,21 @@ function show(entry) {
 function render(refill) {
   const e = current;
   const running = Boolean(e.job && e.job.state === "running");
-  $("entry-stand-in").hidden = !e.stand_in;
+  $("entry-stand-in").hidden = !e.stand_in || !e.video;
   $("path").textContent = `${config.stand_in ? "data/stand-in" : "data"}/entries/${e.id}/entry.md`;
-  $("markdown").textContent = e.markdown;
-
   if (refill) {
     const draft = drafts.get(e.id);
     $("title").value = draft ? draft.title : e.title;
     $("text").value = draft ? draft.text : e.transcript || "";
     base = draft ? draft.base : e.base || null;
+    boxRev = e.rev;
     asking = "";
+    if (!draft) e.machine.forEach((m) => offered.delete(e.id + m.requested)); // nobody has cleared it here
   }
   fillFromMachine();
   if (refill) { saveResult(""); $("delete-box").hidden = true; }
   $("btn-delete").disabled = running;
   if (running) $("delete-box").hidden = true;
-  renderSaveState();
 
   const ran = new Set(e.machine.map((m) => m.requested));
   const chosen = $("model").value;
@@ -264,6 +342,14 @@ function render(refill) {
     if (m.text) box.append(...editButtons(m));
     return box;
   }));
+  renderWords();
+}
+
+// Everything that changes when words are typed or saved. Leaves the rest of the page, and the focus, alone.
+function renderWords() {
+  $("markdown").textContent = current.markdown;
+  renderSaveState();
+  renderProblem();
   renderDraftNote();
 }
 
@@ -273,11 +359,13 @@ function fillFromMachine() {
   const newest = [...e.machine].sort((a, b) => Date.parse(b.completed) - Date.parse(a.completed))[0];
   if (!newest || !newest.text || offered.has(e.id + newest.requested)) return;
   if (e.transcript !== null && !arrived.has(e.id)) return;
+  if (drafts.has(e.id) && base && !arrived.has(e.id)) return; // a draft that was cleared on purpose
+  arrived.delete(e.id);
   offered.add(e.id + newest.requested);
   if ($("text").value.trim()) return;
   $("text").value = newest.text;
   base = newest.requested;
-  if (drafts.has(e.id) || e.transcript !== null) drafts.set(e.id, { title: $("title").value, text: newest.text, base });
+  if (drafts.has(e.id) || e.transcript !== null) keepDraft();
 }
 
 // The machine copy is read-only; this puts it in the text box, asking first if other words are there.
@@ -319,7 +407,7 @@ function renderChanges() {
   if (!c) return;
   const n = (count) => `${count} word${count === 1 ? "" : "s"}`;
   const same = !c.removed && !c.added;
-  setText("changes-count", `Compared with ${current.stand_in ? "the stand-in translation" : "Sign-Speak's translation"} by ${c.model}: ${same ? "No changes" : `${n(c.removed)} removed, ${n(c.added)} added`}.` + (drafts.has(current.id) ? " This is from your last save. Save again to update it." : ""));
+  setText("changes-count", `Compared with ${current.stand_in ? "the stand-in translation" : "Sign-Speak's translation"} by ${c.model}: ${same ? "No changes" : `${n(c.removed)} removed, ${n(c.added)} added`}.` + (drafts.has(current.id) ? " This is from your last save. It updates when your changes are saved." : ""));
   $("changes-text").hidden = $("changes-key").hidden = same;
   $("changes-text").replaceChildren(...c.parts.flatMap(([op, text]) => [el({ removed: "del", added: "ins" }[op] || "span", { textContent: text }), " "]));
 }
@@ -330,7 +418,7 @@ const machineDraft = () => $("text").value.trim() && current.machine.find((m) =>
 function renderDraftNote() {
   const draft = machineDraft();
   $("draft-note").hidden = !draft;
-  setText("draft-note", draft ? `${draft.stand_in ? "STAND-IN draft, not from Sign-Speak." : `This is Sign-Speak's machine draft (${draft.model}).`} It may be wrong. Check it against your video, make it your journal entry, then save.` : "");
+  setText("draft-note", draft ? `${draft.stand_in ? "STAND-IN draft, not from Sign-Speak." : `This is Sign-Speak's machine draft (${draft.model}).`} It may be wrong. Check it against your video, then make it your journal entry.` : "");
   $("machine-note").hidden = !current.machine.length;
   renderChanges();
 }
@@ -380,17 +468,30 @@ function tick() {
 }
 setInterval(tick, 500);
 
-function saveResult(text, kind = "") {
+function saveResult(text, kind = "", look = true) {
   $("save-result").className = "banner " + kind;
   $("save-result").textContent = text;
   $("save-result").hidden = !text;
-  if (text) $("save-result").scrollIntoView({ block: "nearest" });
+  if (text && look) $("save-result").scrollIntoView({ block: "nearest" });
 }
 
+const clockTime = (date) => date.toLocaleTimeString([], { timeStyle: "short" });
 function renderSaveState() {
-  const dirty = drafts.has(current.id), saved = current.transcript !== null;
-  $("save-state").textContent = dirty ? "Unsaved changes" : saved ? "Saved ✓" : "Not saved yet";
-  $("save-state").className = "badge " + (!dirty && saved ? "green" : "amber");
+  const id = current.id, dirty = drafts.has(id), at = current.edited && new Date(current.edited);
+  const saved = !dirty && (at || current.transcript !== null) && (current.transcript || "") === $("text").value;
+  setText("save-state", problems.has(id) ? "Not saved" : saving.has(id) ? "Saving…" : dirty ? "Unsaved changes" : !saved ? "Not saved yet"
+    : !at ? "Saved" : `Saved at ${at.toDateString() === new Date().toDateString() ? clockTime(at) : when(at)}`);
+  $("save-state").className = "badge " + (problems.has(id) ? "rose" : saved ? "green" : "amber");
+}
+function renderProblem() {
+  const problem = problems.get(current.id), theirs = problem && problem.theirs;
+  if (problem) saveResult(problem.text, "rose", false);
+  else if ($("save-result").classList.contains("rose")) saveResult("");
+  $("conflict").hidden = !theirs;
+  if (theirs) {
+    setText("conflict-title", theirs.title || "Untitled entry");
+    setText("conflict-text", theirs.transcript || "(no text)");
+  }
 }
 function renderTranslateButton() {
   const running = Boolean(current && current.job && current.job.state === "running");
@@ -408,30 +509,145 @@ function renderTranslateButton() {
   setText("notice-terms", (check ? "They may keep the video already sent and train AI on it permanently, and this cannot be undone."
     : "They may keep it and train AI on it permanently, and this cannot be undone. By pressing, you confirm that you and everyone in the video agree."));
 }
+/* ---------- Automatic saving ----------
+   Unsaved words are in drafts and in the browser's storage until the server confirms them.
+   Each save names the versions it may replace, so older words never replace newer ones. */
+const SAVE_AFTER = 1000, RETRY_AFTER = 5000; // milliseconds
+const STORE = "asl-journal-draft/", tab = crypto.randomUUID(); // one copy per window
+const saving = new Map(); // entry id -> the save under way
+const problems = new Map(); // entry id -> { text, theirs }, why the last save failed
+const unkept = new Set(); // drafts the browser's storage refused
+const timers = new Map();
+let savesDone = 0;
+
+function store(id) {
+  const draft = drafts.get(id);
+  unkept.delete(id);
+  try {
+    if (draft) localStorage.setItem(`${STORE}${id}/${tab}`, JSON.stringify({ ...draft, at: Date.now() }));
+    else localStorage.removeItem(`${STORE}${id}/${tab}`);
+  } catch { if (draft) unkept.add(id); }
+}
+
+// Brings back words that an earlier page could not save. Only for entries that are here now.
+function adoptStored(ids) {
+  try {
+    const found = Object.keys(localStorage).filter((k) => k.startsWith(STORE)).flatMap((key) => {
+      try { return [{ key, id: key.split("/")[1], ...JSON.parse(localStorage.getItem(key)) }]; } catch { return []; }
+    }).sort((a, b) => b.at - a.at);
+    for (const { key, id, title, text, base: from, parents } of found) {
+      if (!ids.has(id) || drafts.has(id) || typeof title !== "string" || typeof text !== "string" || !Array.isArray(parents)) continue;
+      drafts.set(id, { title, text, base: from || null, parents });
+      store(id);
+      if (!unkept.has(id) && !key.endsWith(tab)) localStorage.removeItem(key);
+    }
+  } catch { /* no storage: nothing to bring back */ }
+}
+
+function keepDraft() {
+  const id = current.id, old = drafts.get(id);
+  drafts.set(id, { title: $("title").value, text: $("text").value, base, parents: old ? old.parents : [boxRev] });
+  store(id);
+  saveSoon(id, SAVE_AFTER);
+}
+function saveSoon(id, wait) {
+  clearTimeout(timers.get(id));
+  timers.set(id, setTimeout(() => flush(id), wait));
+}
+
 function edited() {
   if (!current) return;
-  drafts.set(current.id, { title: $("title").value, text: $("text").value, base });
-  saveResult("");
+  keepDraft();
+  if (!problems.has(current.id)) saveResult("");
   renderSaveState();
   renderDraftNote();
 }
 
+// Saves one entry, one request at a time. Resolves when there is nothing left to send or it failed.
+async function flush(id) {
+  clearTimeout(timers.get(id));
+  if (saving.has(id)) {
+    await saving.get(id);
+    return drafts.has(id) && !problems.has(id) ? flush(id) : undefined;
+  }
+  const waiting = problems.get(id);
+  if (!drafts.has(id) || (waiting && waiting.theirs)) return;
+  const work = send(id);
+  saving.set(id, work);
+  if (current && current.id === id) renderSaveState();
+  await work;
+}
+
+async function send(id) {
+  const draft = drafts.get(id), rev = crypto.randomUUID();
+  const sent = { title: draft.title, text: draft.text, base: draft.base };
+  const parents = [...draft.parents];
+  draft.parents.push(rev); // if no answer comes, this save may still have worked
+  store(id);
+  let entry = null, problem = null;
+  try {
+    entry = await post(`/api/entries/${id}/save`, { ...sent, parents, rev });
+  } catch (error) {
+    if (error.status) draft.parents.splice(draft.parents.indexOf(rev), 1);
+    problem = { text: `✕ Not saved. ${error.message} ` + (unkept.has(id) ? "Your words are still on this page. Do not close it."
+      : "Your words are kept in this browser" + (error.status && error.status < 500 ? "." : ", and saving is tried again every few seconds.")) };
+    if (error.status === 412) {
+      problem.theirs = await api("/api/entries/" + id).catch(() => null);
+      problem.text = "✕ Not saved. This entry was changed in another window or outside the app. Nothing was replaced. Choose what to keep below.";
+    } else if (error.status === 404) problem.text = "✕ Not saved. This entry was deleted or moved. Your words are kept in this browser. Restore the entry from Deleted entries to save them.";
+    if (!error.status || error.status >= 500 || (error.status === 412 && !problem.theirs)) saveSoon(id, RETRY_AFTER);
+  }
+  saving.delete(id);
+  const here = current && current.id === id, now = drafts.get(id);
+  if (entry) {
+    savesDone++;
+    problems.delete(id);
+    if (now.title === sent.title && now.text === sent.text && now.base === sent.base) drafts.delete(id);
+    else { now.parents = [entry.rev]; saveSoon(id, SAVE_AFTER); } // typed meanwhile
+    store(id);
+    if (here) { current = { ...current, ...entry, job: current.job }; boxRev = entry.rev; }
+    const item = entries.find((e) => e.id === id);
+    if (item) Object.assign(item, { title: entry.title, text: entry.transcript || "", saved: entry.transcript !== null });
+  } else {
+    const before = problems.get(id);
+    problems.set(id, problem);
+    if (!here && (!before || before.text !== problem.text)) say(problem.text, "rose");
+  }
+  if (here) renderWords();
+  renderList();
+}
+
+function resolveConflict(choice) {
+  const id = current.id, theirs = problems.get(id).theirs;
+  problems.delete(id);
+  if (choice === "saved") {
+    drafts.delete(id);
+    store(id);
+    update(theirs, true);
+  } else {
+    if (choice === "both") $("text").value = $("text").value.trimEnd() + "\n\n" + (theirs.transcript || "");
+    drafts.get(id).parents = [theirs.rev];
+    keepDraft();
+    flush(id);
+    renderWords();
+  }
+  renderList();
+  focusText();
+}
+
+// The Save button: saves at once, and also saves a machine draft nobody has edited.
 async function save() {
   if (!current || $("btn-save").disabled) return;
   const id = current.id;
-  const sent = { title: $("title").value, text: $("text").value, base };
+  if (problems.has(id) && problems.get(id).theirs) return $("conflict").scrollIntoView({ block: "nearest" });
   $("btn-save").disabled = true;
   say("");
-  saveResult("Saving…");
+  keepDraft();
   try {
-    const entry = await post(`/api/entries/${id}/save`, sent);
-    const draft = drafts.get(id);
-    if (draft && draft.title === sent.title && draft.text === sent.text && draft.base === sent.base) drafts.delete(id); // keep anything typed meanwhile
-    if (current && current.id === id) { current = entry; render(false); saveResult(`✓ Journal entry saved at ${new Date().toLocaleTimeString([], { timeStyle: "short" })} in ${$("path").textContent}${machineDraft() ? ". It is marked as an unedited machine draft." : ""}`, "green"); }
-    refreshList().catch(() => {});
-  } catch (error) {
-    const text = `✕ Not saved. ${error.message} Your journal entry is still on this page.`;
-    if (current && current.id === id) saveResult(text, "rose"); else say(text, "rose");
+    await flush(id);
+    if (current && current.id === id && !problems.has(id))
+      saveResult(`✓ Journal entry saved at ${clockTime(new Date())} in ${$("path").textContent}${machineDraft() ? ". It is marked as an unedited machine draft." : ""}`, "green");
+    else if (current && current.id === id) $("save-result").scrollIntoView({ block: "nearest" });
   } finally { $("btn-save").disabled = false; }
 }
 
@@ -445,11 +661,10 @@ async function translate(event) {
   $("btn-translate").disabled = true;
   say("");
   try {
-    const entry = await post(`/api/entries/${id}/translate`, { model: $("model").value, consent: !$("notice").hidden, check: isCheck(), stand_in: config.stand_in });
+    const entry = await take(id, () => post(`/api/entries/${id}/translate`, { model: $("model").value, consent: !$("notice").hidden, check: isCheck(), stand_in: config.stand_in }));
     startedAt.delete(id);
     if (current && current.id === id) {
-      current = entry;
-      render(false);
+      update(entry);
       $("progress").scrollIntoView({ block: "nearest" });
     }
     poll(id);
@@ -463,14 +678,13 @@ async function poll(id) {
   while (true) {
     await new Promise((r) => setTimeout(r, 700));
     try {
-      const entry = await api("/api/entries/" + id);
+      const entry = await take(id, () => api("/api/entries/" + id));
       misses = 0;
       const running = entry.job && entry.job.state === "running";
       if (current && current.id === id) {
-        current = entry;
         if (!running && entry.job && entry.job.state === "done") arrived.add(id);
         if (!running) { pauseUntil = Date.now() + 1500; setTimeout(renderTranslateButton, 1600); }
-        render(!running && entry.job && entry.job.state === "failed" && !drafts.has(id));
+        update(entry, !running && entry.job && entry.job.state === "failed" && !drafts.has(id));
         if (!running) {
           $("progress").scrollIntoView({ block: "nearest" });
           if (machineDraft()) $("draft-note").scrollIntoView({ block: "nearest" });
@@ -489,8 +703,8 @@ async function deleteUpload() {
   const id = current.id;
   $("btn-delete-upload").disabled = true;
   try {
-    const entry = await post(`/api/entries/${id}/delete-upload`, {});
-    if (current && current.id === id) { current = entry; render(false); say("Deleted at Sign-Speak. They say stored bytes are purged within 14 days. Your local video is unchanged."); }
+    const entry = await take(id, () => post(`/api/entries/${id}/delete-upload`, {}));
+    if (current && current.id === id) { update(entry); say("Deleted at Sign-Speak. They say stored bytes are purged within 14 days. Your local video is unchanged."); }
   } catch (error) { say(error.message, "rose"); } finally { $("btn-delete-upload").disabled = false; }
 }
 
@@ -501,9 +715,9 @@ const dataFolder = () => (config.stand_in ? "data/stand-in" : "data");
 function askDelete() {
   const e = current;
   $("delete-title").textContent = `Delete ${titleOf(e)} from ${when(e.created)}?`;
-  $("delete-what").textContent = "This removes the video" + (e.machine.length ? `, ${e.stand_in ? "the stand-in translation" : "Sign-Speak's translation"}` : "")
-    + " and your journal text from your entries. " + (drafts.has(e.id) ? "Changes you have not saved will be lost. " : "")
-    + `The entry's folder moves to ${dataFolder()}/trash, so you can undo this.`;
+  $("delete-what").textContent = "This removes " + (e.video ? "the video" + (e.machine.length ? `, ${e.stand_in ? "the stand-in translation" : "Sign-Speak's translation"}` : "") + " and " : "")
+    + `your journal text from your entries. The entry's folder moves to ${dataFolder()}/trash, so you can bring it back.`;
+  $("delete-remote").hidden = !e.video;
   $("delete-remote").textContent = e.uploaded ? "Sign-Speak still has a copy of this video. You can delete that copy too, which cannot be undone."
     : e.consent ? "This app has no record of a copy still at Sign-Speak." : "This video was never sent to Sign-Speak.";
   $("btn-delete-both").hidden = !e.uploaded;
@@ -523,20 +737,21 @@ async function deleteEntry(atSignSpeak) {
   const e = current;
   const buttons = ["btn-delete-both", "btn-delete-here", "btn-delete-cancel"];
   buttons.forEach((b) => { $(b).disabled = true; });
-  $("video").removeAttribute("src"); // Windows cannot move a file that is playing
-  $("video").load();
   try {
+    await flush(e.id); // so the trash folder has the latest words
+    if (drafts.has(e.id)) throw new Error("Your latest words could not be saved, so nothing was deleted.");
+    $("video").removeAttribute("src"); // Windows cannot move a file that is playing
+    $("video").load();
     const result = await post(`/api/entries/${e.id}/delete`, { at_sign_speak: atSignSpeak });
-    drafts.delete(e.id);
     if (current && current.id === e.id) newEntry();
     say(`${titleOf(e)} was deleted from your entries. ` + (atSignSpeak ? "Sign-Speak confirmed its copy is deleted; they say the stored file is purged within 14 days. "
       : result.still_at_sign_speak ? "Sign-Speak still has its copy of the video. " : "")
-      + `The entry is in ${dataFolder()}/trash/${e.id}. To remove it for good, delete that folder. `, "green");
+      + `You can bring it back from Deleted entries. The entry is in ${dataFolder()}/trash/${e.id}. To remove it for good, delete that folder. `, "green");
     $("message").append(el("button", { type: "button", className: "btn btn-secondary", textContent: "Undo", onclick: () => undoDelete(e.id) }));
     refreshList().catch(() => {});
   } catch (error) {
     if (current && current.id === e.id) {
-      $("video").src = "/video/" + e.id;
+      if (e.video && !$("video").getAttribute("src")) $("video").src = "/video/" + e.id;
       if (atSignSpeak) { // that copy may be gone even though the entry could not be moved
         const now = await api("/api/entries/" + e.id).catch(() => null);
         if (now && current === e && now.uploaded !== e.uploaded) { e.uploaded = now.uploaded; render(false); askDelete(); }
@@ -551,10 +766,52 @@ async function undoDelete(id) {
   if (!$("new-view").hidden && !okToLeave()) return;
   try {
     const entry = await post(`/api/entries/${id}/restore`, {});
+    back(id);
+    if (current && current.id !== id) leave();
     resetStage();
     show(entry);
     say("The entry is back.");
   } catch (error) { say(error.message, "rose"); }
+}
+
+// Words that were still unsaved when the entry was deleted elsewhere can be saved again now.
+function back(id) {
+  problems.delete(id);
+  adoptStored(new Set([id]));
+  flush(id);
+}
+
+/* ---------- Deleted entries: what is in the trash folder ---------- */
+async function openTrash() {
+  if (!$("new-view").hidden && !okToLeave()) return;
+  leave();
+  $("video").pause();
+  resetStage();
+  say("");
+  $("trash-folder").textContent = `${dataFolder()}/trash`;
+  view("trash-view");
+  $("main").focus();
+  try { await refreshTrash(); refreshList(); } catch (error) { say(error.message, "rose"); }
+}
+
+async function refreshTrash() {
+  const deleted = await api("/api/trash");
+  $("no-trash").hidden = deleted.length > 0;
+  $("trash").replaceChildren(...deleted.map((e) => el("li", {},
+    el("div", {}, e.title || "Untitled entry", el("span", { className: "small muted", textContent: `${when(e.created)} · ${e.video ? "Video" : "Written, no video"} · ${e.id}` })),
+    el("button", { type: "button", className: "btn btn-secondary", textContent: "Restore", ariaLabel: `Restore ${titleOf(e)} from ${when(e.created)}`, onclick: (event) => restore(e, event.target) }))));
+}
+
+async function restore(e, button) {
+  button.disabled = true;
+  try {
+    await post(`/api/entries/${e.id}/restore`, {});
+    back(e.id);
+    say(`${titleOf(e)} is back in your entries. `, "green");
+    $("message").append(el("button", { type: "button", className: "btn btn-secondary", textContent: "Open it", onclick: () => openEntry(e.id) }));
+    await Promise.all([refreshTrash(), refreshList()]);
+    ($("trash").querySelector("button") || $("trash-title")).focus();
+  } catch (error) { button.disabled = false; say(error.message, "rose"); }
 }
 
 function setSpeed(value) {
@@ -589,6 +846,13 @@ $("model").onchange = renderTranslateButton;
 $("btn-translate").onclick = translate;
 $("btn-delete-upload").onclick = deleteUpload;
 $("btn-delete").onclick = askDelete;
+$("btn-trash").onclick = openTrash;
+$("btn-write").onclick = writeEntry;
+$("search").oninput = renderList;
+$("btn-clear-search").onclick = () => { $("search").value = ""; renderList(); $("search").focus(); };
+$("btn-use-both").onclick = () => resolveConflict("both");
+$("btn-use-mine").onclick = () => resolveConflict("mine");
+$("btn-use-saved").onclick = () => resolveConflict("saved");
 $("btn-delete-cancel").onclick = cancelDelete;
 $("btn-delete-here").onclick = () => deleteEntry(false);
 $("btn-delete-both").onclick = () => deleteEntry(true);
@@ -598,7 +862,17 @@ $("btn-save").onclick = save;
 document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); save(); }
 });
-window.addEventListener("beforeunload", (e) => { if (drafts.size || pending || recording()) e.preventDefault(); });
+// Unsaved words are kept in the browser, so leaving is safe unless the browser refused to keep them.
+window.addEventListener("beforeunload", (e) => { if (unkept.size || pending || recording()) e.preventDefault(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) for (const id of drafts.keys()) if (!problems.has(id)) flush(id); });
+window.addEventListener("pagehide", () => { for (const id of drafts.keys()) if (!problems.has(id)) flush(id); });
+window.addEventListener("focus", async () => { // another window may have saved this entry
+  const id = current && current.id;
+  refreshList().catch(() => {});
+  if (!id || drafts.has(id)) return;
+  const entry = await take(id, () => api("/api/entries/" + id)).catch(() => null);
+  if (entry && current && current.id === id && savedElsewhere(entry)) update(entry);
+});
 
 (async () => {
   stageState("empty");
@@ -611,5 +885,8 @@ window.addEventListener("beforeunload", (e) => { if (drafts.size || pending || r
     $("key-banner").hidden = config.stand_in || config.key;
     $("notice").hidden = config.stand_in;
     await refreshList();
+    adoptStored(new Set(entries.map((e) => e.id)));
+    renderList();
+    for (const id of drafts.keys()) flush(id);
   } catch (error) { say(error.message, "rose"); }
 })();

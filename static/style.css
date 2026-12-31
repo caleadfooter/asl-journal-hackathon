@@ -32,6 +32,7 @@ main:focus { outline: none; }
 .badge { font-size: 0.78rem; font-weight: 600; color: var(--cyan); border: 1px solid currentColor; border-radius: 99px; padding: 1px 9px; white-space: nowrap; }
 .badge.amber { color: var(--amber); }
 .badge.green { color: var(--green); }
+.badge.rose { color: var(--rose); }
 .badge:empty { display: none; }
 .banner { margin: 12px 18px 0; padding: 10px 14px; border: 1px solid var(--cyan); border-radius: 8px; background: #0e2a3a; }
 .banner.amber { border-color: var(--amber); background: #33290f; }
@@ -125,3 +126,17 @@ ins { color: #6ee7b7; text-decoration: underline 2px; text-underline-offset: 3px
 #delete-box h3 { font-size: 1.05rem; margin: 0 0 6px; }
 #delete-box p { margin: 0 0 8px; }
 #message .btn { margin-left: 8px; }
+
+#search-box { margin: 0 0 12px; }
+#search-box label { margin-top: 0; }
+#search-status { margin: 6px 0; overflow-wrap: anywhere; }
+#search-status:empty { display: none; }
+#btn-trash { margin-top: 14px; }
+.write-row { border-top: 1px solid var(--line); padding-top: 14px; margin-bottom: 0; }
+.columns.solo { grid-template-columns: minmax(0, 860px); }
+.trash { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 8px; }
+.trash li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); overflow-wrap: anywhere; }
+.trash span { display: block; }
+#conflict { border-color: var(--rose); }
+#conflict h3 { font-size: 1rem; margin: 0 0 6px; }
+#conflict-text { white-space: pre-wrap; max-height: 40vh; overflow: auto; }

@@ -5,6 +5,7 @@
 """
 import argparse
 import difflib
+import hashlib
 import json
 import re
 import secrets
@@ -25,7 +26,8 @@ ROOT = Path(__file__).resolve().parent
 STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/style.css": ("style.css", "text/css")}
 ENTRY_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}")
-BUILD = 4  # raise together with BUILD in static/app.js when the two must match
+REV = re.compile(r"[\w-]{8,64}")
+BUILD = 5  # raise together with BUILD in static/app.js when the two must match
 MAX_VIDEO = 500 * 1024 * 1024
 MAX_JSON = 1024 * 1024
 STAND_IN_NOTE = "STAND-IN TEXT. This did not come from Sign-Speak."
@@ -152,6 +154,30 @@ class Journal:
             raise
         return entry_id
 
+    def create_written(self):
+        """An entry with no video. One left blank in the last hour is used again, not duplicated."""
+        now = datetime.now().astimezone()
+        with self.lock:
+            for meta in self.list():
+                if not meta["video"] and not meta["title"] and not meta["text"] \
+                        and abs((now - datetime.fromisoformat(meta["created"])).total_seconds()) < 3600:
+                    return meta["id"]
+            entry_id = now.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(4)
+            folder = self.entries / entry_id
+            folder.mkdir()
+            write_json(folder / "meta.json", {
+                "id": entry_id, "title": "", "created": now.isoformat(timespec="seconds"),
+                "video": None, "stand_in": self.stand_in})
+            self.write_markdown(folder)
+        return entry_id
+
+    @staticmethod
+    def rev(meta, folder):
+        """Names the saved title and text. Also changes if the text file was edited outside the app."""
+        text = folder / "transcript.txt"
+        digest = hashlib.sha1(text.read_bytes()).hexdigest() if text.exists() else ""
+        return meta["rev"] if meta.get("rev") and meta.get("rev_text") == digest else "file-" + digest
+
     @staticmethod
     def machine(folder):
         found = []
@@ -174,7 +200,7 @@ class Journal:
             meta = read_json(folder / "meta.json")
             text = folder / "transcript.txt"
             state = read_json(folder / "api-state.json", {})
-            return {**meta, "machine": self.machine(folder), "job": self.jobs.get(entry_id),
+            return {**meta, "rev": self.rev(meta, folder), "machine": self.machine(folder), "job": self.jobs.get(entry_id),
                     "uploaded": bool(state.get("file_id")),
                     # Started at Sign-Speak, result not fetched. Translating again with this model only checks it.
                     "unfinished": [m for m, run in state.get("runs", {}).items() if run.get("translation_id")
@@ -184,14 +210,27 @@ class Journal:
                     "markdown": (folder / "entry.md").read_text(encoding="utf-8")}
 
     def list(self):
+        """Every entry, newest first, with its words so the page can search them."""
         with self.lock:
             result = []
-            for folder in sorted(self.entries.iterdir(), reverse=True):
-                if ENTRY_ID.fullmatch(folder.name) and (folder / "meta.json").is_file():
-                    meta = read_json(folder / "meta.json")
-                    result.append({**meta, "saved": (folder / "transcript.txt").exists(),
-                                   "translated": any((folder / "machine").glob("*.json"))})
+            for folder, meta in self.folders(self.entries):
+                text, machine = folder / "transcript.txt", self.machine(folder)
+                result.append({**meta, "saved": text.exists(), "translated": bool(machine),
+                               "text": text.read_text(encoding="utf-8", errors="replace") if text.exists() else "",
+                               "translation": "\n".join(m["text"] for m in machine)})
             return result
+
+    @staticmethod
+    def folders(parent):
+        if parent.is_dir():
+            for folder in sorted(parent.iterdir(), reverse=True):
+                if ENTRY_ID.fullmatch(folder.name) and (folder / "meta.json").is_file():
+                    yield folder, read_json(folder / "meta.json")
+
+    def deleted(self):
+        with self.lock:
+            return [{k: meta.get(k) for k in ("id", "title", "created", "video")}
+                    for _, meta in self.folders(self.trash)]
 
     def base(self, meta, folder):
         """The model whose draft the saved text started from, or None."""
@@ -214,22 +253,38 @@ class Journal:
         return {"model": draft["model"], "file": draft["file"], "parts": parts,
                 "removed": count_words(parts, "removed"), "added": count_words(parts, "added")}
 
-    def save(self, entry_id, title, text, **started_from):
+    def save(self, entry_id, title, text, parents, rev, **started_from):
+        """Saves only over a version the page has seen, so older words never replace newer ones.
+
+        parents: the version the page started from, then any saves it sent without getting an answer.
+        rev: the page's name for this version. Returns the saved entry.
+        """
+        title, text = " ".join(title.split())[:200], text.replace("\r\n", "\n")
         with self.lock:
             folder = self.folder(entry_id)
-            meta = read_json(folder / "meta.json")
+            meta, path = read_json(folder / "meta.json"), folder / "transcript.txt"
+            stored = path.read_bytes().decode("utf-8", "replace") if path.exists() else ""
+            same = title == meta["title"] and text == stored
+            if not same and self.rev(meta, folder) not in parents:
+                raise Problem(412, "This entry was changed somewhere else after this page opened it.")
+            if same and path.exists() and started_from.get("base") == meta.get("base", "none recorded"):
+                self.write_markdown(folder)  # an earlier save may have stopped before this
+                return self.view(entry_id)
             if "base" in started_from:
                 base = started_from["base"]
                 if base is not None and base not in [m["requested"] for m in self.machine(folder)]:
                     raise Problem(400, "The draft this text started from was not found. Reload the page.")
                 meta["base"] = base
-            meta["title"] = " ".join(title.split())[:200]
+            meta["title"] = title
             meta["edited"] = datetime.now().astimezone().isoformat(timespec="seconds")
-            tmp = folder / "transcript.tmp"
-            tmp.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
-            signspeak.replace(tmp, folder / "transcript.txt")
+            if text or path.exists():  # a title alone does not make it a written entry
+                tmp = folder / "transcript.tmp"
+                tmp.write_bytes(text.encode("utf-8"))
+                signspeak.replace(tmp, path)
+            meta["rev"], meta["rev_text"] = rev, hashlib.sha1(path.read_bytes()).hexdigest() if path.exists() else ""
             write_json(folder / "meta.json", meta)
             self.write_markdown(folder)
+            return self.view(entry_id)
 
     @staticmethod
     def write_changes(folder, changes):
@@ -266,9 +321,10 @@ class Journal:
         lines = ["---", f"title: {json.dumps(title, ensure_ascii=False)}", f"created: {meta['created']}",
                  *([f"edited: {meta['edited']}"] if meta.get("edited") else []),
                  *(["stand_in: true"] if meta["stand_in"] else []), "---", "", f"# {title}", ""]
-        if meta["stand_in"]:
+        if meta["stand_in"] and meta["video"]:
             lines += ["> **Stand-in entry.** Any translation here is made up, not from Sign-Speak.", ""]
-        lines += [f"[Original signed video]({meta['video']})", ""]
+        lines += [f"[Original signed video]({meta['video']})" if meta["video"]
+                  else "_Written in English. This entry has no video._", ""]
         machine = self.machine(folder)
         if text.exists():
             words = text.read_text(encoding="utf-8")
@@ -297,6 +353,8 @@ class Journal:
         with self.lock:
             folder = self.folder(entry_id)
             meta = read_json(folder / "meta.json")
+            if not meta["video"]:
+                raise Problem(400, "This entry has no video to translate. Nothing was sent.")
             if (self.jobs.get(entry_id) or {}).get("state") == "running":
                 raise Problem(409, "A translation is already running for this entry.")
             unfinished = model in self.view(entry_id)["unfinished"]
@@ -329,6 +387,8 @@ class Journal:
 
     def delete_upload(self, entry_id):
         folder = self.folder(entry_id)
+        if not read_json(folder / "meta.json")["video"]:
+            raise Problem(400, "This entry has no video, so Sign-Speak has no copy.")
         with self.lock:
             if (self.jobs.get(entry_id) or {}).get("state") == "running":
                 raise Problem(409, "Wait for the translation to finish first.")
@@ -464,11 +524,16 @@ class Handler(BaseHTTPRequestHandler):
                         "build": BUILD})
         elif path == "/api/entries":
             self.reply(journal.list())
+        elif path == "/api/trash":
+            self.reply(journal.deleted())
         elif match := re.fullmatch(r"/api/entries/([^/]+)", path):
             self.reply(journal.view(match[1]))
         elif match := re.fullmatch(r"/video/([^/]+)", path):
             folder = journal.folder(match[1])
-            self.send_video(folder / read_json(folder / "meta.json")["video"])
+            video = read_json(folder / "meta.json")["video"]
+            if not video:
+                raise Problem(404, "This entry has no video.")
+            self.send_video(folder / video)
         else:
             raise Problem(404, "Not found.")
 
@@ -527,6 +592,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/entries":
             self.reply(journal.view(journal.create(self.rfile, self.length(MAX_VIDEO))), 201)
             return
+        if path == "/api/written-entries":
+            self.body()
+            self.reply(journal.view(journal.create_written()), 201)
+            return
         match = re.fullmatch(r"/api/entries/([^/]+)/(save|translate|delete-upload|delete|restore)", path)
         if not match:
             raise Problem(404, "Not found.")
@@ -535,7 +604,12 @@ class Handler(BaseHTTPRequestHandler):
         if action == "save":
             if not isinstance(body.get("title"), str) or not isinstance(body.get("text"), str):
                 raise Problem(400, "The title or journal entry is missing.")
-            journal.save(entry_id, body["title"], body["text"], **{k: body[k] for k in ("base",) if k in body})
+            # A tab left open from before autosave cannot say which version it started from.
+            if not isinstance(body.get("parents"), list) or not REV.fullmatch(str(body.get("rev"))):
+                raise Problem(409, "This page is out of date. Nothing was saved. Copy your text, then reload the page.")
+            self.reply(journal.save(entry_id, body["title"], body["text"], body["parents"], body["rev"],
+                                    **{k: body[k] for k in ("base",) if k in body}))
+            return
         elif action == "translate":
             # A tab left open from the other mode must never start a translation.
             if body.get("stand_in") is not journal.stand_in:

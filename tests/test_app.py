@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -268,6 +269,9 @@ class ServerTests(Base):
         conn = http.client.HTTPConnection(self.host, timeout=5)
         send = {"Origin": "http://" + self.host} if method == "POST" else {}
         send.update({k.replace("_", "-"): v for k, v in headers.items()})
+        if isinstance(body, dict) and path.endswith("/save") and "parents" not in body:  # as a page just opened would
+            entry = self.ask("GET", path[:-5])[1]
+            body = {**body, "parents": [entry["rev"]], "rev": uuid.uuid4().hex}
         if isinstance(body, dict):
             body = json.dumps(body).encode()
         conn.request(method, path, body, {k: v for k, v in send.items() if v is not None})
@@ -478,6 +482,101 @@ class ServerTests(Base):
         self.assertEqual(self.ask("POST", f"/api/entries/{entry_id}/delete", {}, Origin="http://evil.example")[0].status, 403)
         self.assertEqual(self.ask("POST", "/api/entries/../delete", {})[0].status, 404)
         self.assertEqual(len(self.journal.list()), 1)
+
+    def test_older_words_never_replace_newer_ones(self):
+        entry_id = self.new()
+        url, folder = f"/api/entries/{entry_id}/save", self.journal.entries / entry_id
+        first = self.ask("GET", f"/api/entries/{entry_id}")[1]["rev"]
+
+        def save(text, parents, rev, title=""):
+            return self.ask("POST", url, {"title": title, "text": text, "base": None, "parents": parents, "rev": rev})
+        self.assertEqual(save("one", [first], "rev-00001")[1]["rev"], "rev-00001")
+        # The answer to the first save was lost; the next one names both versions it may replace.
+        self.assertEqual(save("one two", [first, "rev-00001"], "rev-00002")[0].status, 200)
+        # Late or from another window: refused, and nothing changes.
+        before = {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()}
+        self.assertEqual(save("one", [first], "rev-00001")[0].status, 412)
+        self.assertEqual(save("one two", [first], "rev-00003", title="Old title")[0].status, 412)
+        self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()}, before)
+        self.assertEqual(save("one two", [first], "rev-00004")[0].status, 200)  # the same words again
+        self.app.journal = self.journal = server.Journal(self.dir / "data", self.client)  # a restart
+        self.assertEqual(save("x", [first], "rev-00005")[0].status, 412)
+        self.assertEqual(save("three", ["rev-00002"], "rev-00005")[1]["transcript"], "three")
+        (folder / "transcript.txt").write_text("edited in another program", encoding="utf-8")
+        self.assertEqual(save("four", ["rev-00005"], "rev-00006")[0].status, 412)
+        rev = self.ask("GET", f"/api/entries/{entry_id}")[1]["rev"]
+        self.assertEqual(save("four", [rev], "rev-00006")[0].status, 200)
+        for body in ({"title": "", "text": "old page", "parents": None}, {"title": "", "text": "x", "parents": [rev], "rev": "../x"}):
+            self.assertEqual(self.ask("POST", url, body)[0].status, 409)
+        self.assertEqual((folder / "transcript.txt").read_text(), "four")
+
+    def test_failed_save_keeps_the_last_words_and_can_repeat(self):
+        entry_id = self.new()
+        url, folder = f"/api/entries/{entry_id}/save", self.journal.entries / entry_id
+        self.ask("POST", url, {"title": "T", "text": "good"})
+        rev = self.ask("GET", f"/api/entries/{entry_id}")[1]["rev"]
+        body = {"title": "T", "text": "better", "base": None, "parents": [rev], "rev": "rev-00002"}
+        with mock.patch.object(server.signspeak, "replace", side_effect=PermissionError):
+            self.assertEqual(self.ask("POST", url, body)[0].status, 500)
+        self.assertEqual((folder / "transcript.txt").read_text(), "good")
+        with mock.patch.object(self.journal, "write_markdown", side_effect=OSError):  # stopped after the words
+            self.assertEqual(self.ask("POST", url, body)[0].status, 500)
+        self.assertIn("better", self.ask("POST", url, body)[1]["markdown"])
+
+    def test_title_alone_does_not_hide_the_translation(self):
+        entry_id = self.new()
+        url = f"/api/entries/{entry_id}/save"
+        entry = self.ask("POST", url, {"title": "Only a title", "text": "", "base": None})[1]
+        self.assertEqual((entry["title"], entry["transcript"]), ("Only a title", None))
+        self.assertIn("_Not written yet._", entry["markdown"])
+        self.translate(entry_id)
+        self.finish(entry_id)
+        entry = self.ask("POST", url, {"title": "Only a title", "text": "video A", "base": "iris.5.glance"})[1]
+        self.assertIn("## Journal entry (machine draft, not edited)", entry["markdown"])
+
+    def test_list_carries_the_words_to_search(self):
+        entry_id = self.new()
+        self.translate(entry_id)
+        self.finish(entry_id)
+        self.ask("POST", f"/api/entries/{entry_id}/save", {"title": "Beach", "text": "my own words"})
+        entry = self.ask("GET", "/api/entries")[1][0]
+        self.assertEqual((entry["title"], entry["text"], entry["translation"]), ("Beach", "my own words", "video A"))
+
+    def test_entry_without_a_video(self):
+        entry = self.ask("POST", "/api/written-entries", {})[1]
+        entry_id = entry["id"]
+        url, folder = f"/api/entries/{entry_id}", self.journal.entries / entry_id
+        self.assertEqual((entry["video"], entry["transcript"], entry["changes"]), (None, None, None))
+        self.assertEqual(self.ask("POST", "/api/written-entries", {})[1]["id"], entry_id)  # still blank: used again
+        entry = self.ask("POST", url + "/save", {"title": "Rain", "text": "I wrote this.", "base": None})[1]
+        self.assertIn("## My journal entry\n\nI wrote this.", entry["markdown"])
+        self.assertIn("This entry has no video", entry["markdown"])
+        self.assertNotRegex(entry["markdown"], "original|translation|machine")
+        self.assertNotEqual(self.ask("POST", "/api/written-entries", {})[1]["id"], entry_id)
+        self.assertEqual(self.translate(entry_id).status, 400)
+        self.assertEqual(self.ask("POST", url + "/delete-upload", {})[0].status, 400)
+        self.assertEqual(self.ask("GET", f"/video/{entry_id}")[0].status, 404)
+        self.assertNotIn("consent", json.loads((folder / "meta.json").read_text()))
+        self.assertEqual(self.ask("POST", url + "/delete", {})[1]["still_at_sign_speak"], False)
+        deleted = self.ask("GET", "/api/trash")[1]
+        self.assertEqual([(e["id"], e["title"], e["video"]) for e in deleted], [(entry_id, "Rain", None)])
+        self.assertEqual(self.ask("POST", url + "/restore", {})[1]["transcript"], "I wrote this.")
+        self.assertEqual(self.ask("GET", "/api/trash")[1], [])
+        self.assertEqual(self.api.log, [])
+
+    def test_trash_list_is_empty_without_a_folder_and_needs_our_host(self):
+        self.assertEqual(self.ask("GET", "/api/trash")[1], [])
+        self.assertEqual(self.ask("GET", "/api/trash", Host="evil.example")[0].status, 403)
+        self.assertEqual(self.ask("POST", "/api/written-entries", {}, Origin="http://evil.example")[0].status, 403)
+
+    def test_opening_an_entry_writes_nothing(self):
+        entry_id = self.new()
+        folder = self.journal.entries / entry_id
+        (folder / "transcript.txt").write_bytes(b"from an older version")
+        before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in folder.iterdir()}
+        for path in (f"/api/entries/{entry_id}", "/api/entries", "/api/trash"):
+            self.ask("GET", path)
+        self.assertEqual({p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in folder.iterdir()}, before)
 
     def test_people_never_see_the_word_transcript(self):
         entry_id = self.new()
