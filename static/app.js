@@ -588,7 +588,8 @@ async function send(id) {
   try {
     entry = await post(`/api/entries/${id}/save`, { ...sent, parents, rev });
   } catch (error) {
-    if (error.status) draft.parents.splice(draft.parents.indexOf(rev), 1);
+    // Only a refusal is certain. A server error can come after the words were written.
+    if (error.status && error.status < 500) draft.parents.splice(draft.parents.indexOf(rev), 1);
     problem = { text: `✕ Not saved. ${error.message} ` + (unkept.has(id) ? "Your words are still on this page. Do not close it."
       : "Your words are kept in this browser" + (error.status && error.status < 500 ? "." : ", and saving is tried again every few seconds.")) };
     if (error.status === 412) {
@@ -754,7 +755,7 @@ async function deleteEntry(atSignSpeak) {
       if (e.video && !$("video").getAttribute("src")) $("video").src = "/video/" + e.id;
       if (atSignSpeak) { // that copy may be gone even though the entry could not be moved
         const now = await api("/api/entries/" + e.id).catch(() => null);
-        if (now && current === e && now.uploaded !== e.uploaded) { e.uploaded = now.uploaded; render(false); askDelete(); }
+        if (now && current && current.id === e.id && now.uploaded !== current.uploaded) { current.uploaded = now.uploaded; render(false); askDelete(); }
       }
       $("delete-error").textContent = "✕ " + error.message;
       $("delete-error").hidden = false;

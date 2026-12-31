@@ -521,7 +521,9 @@ class ServerTests(Base):
         self.assertEqual((folder / "transcript.txt").read_text(), "good")
         with mock.patch.object(self.journal, "write_markdown", side_effect=OSError):  # stopped after the words
             self.assertEqual(self.ask("POST", url, body)[0].status, 500)
-        self.assertIn("better", self.ask("POST", url, body)[1]["markdown"])
+        # The page typed on; it still names the save that stopped, because that one may have been written.
+        more = {**body, "text": "better still", "parents": [rev, "rev-00002"], "rev": "rev-00003"}
+        self.assertIn("better still", self.ask("POST", url, more)[1]["markdown"])
 
     def test_title_alone_does_not_hide_the_translation(self):
         entry_id = self.new()
