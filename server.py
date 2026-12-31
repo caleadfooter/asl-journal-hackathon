@@ -151,6 +151,9 @@ class Journal:
             state = read_json(folder / "api-state.json", {})
             return {**meta, "machine": self.machine(folder), "job": self.jobs.get(entry_id),
                     "uploaded": bool(state.get("file_id")),
+                    # Started at Sign-Speak, result not fetched. Translating again with this model only checks it.
+                    "unfinished": [m for m, run in state.get("runs", {}).items() if run.get("translation_id")
+                                   and not (folder / "machine" / f"{m}.json").exists()],
                     "transcript": text.read_text(encoding="utf-8") if text.exists() else None,
                     "markdown": (folder / "entry.md").read_text(encoding="utf-8")}
 
@@ -185,12 +188,17 @@ class Journal:
                  *(["stand_in: true"] if meta["stand_in"] else []), "---", "", f"# {title}", ""]
         if meta["stand_in"]:
             lines += ["> **Stand-in entry.** Any machine transcript here is made up, not from Sign-Speak.", ""]
-        lines += [f"[Original signed video]({meta['video']})", "", "## My transcript", ""]
+        lines += [f"[Original signed video]({meta['video']})", ""]
+        machine = self.machine(folder)
         if text.exists():
-            lines += [text.read_text(encoding="utf-8"), "", "[Transcript file](transcript.txt)", ""]
+            words = text.read_text(encoding="utf-8")
+            draft = next((m for m in machine if m["text"].strip() and m["text"].split() == words.split()), None)
+            lines += [f"## Transcript (machine draft, not edited)\n\nSaved exactly as `{draft['model']}` wrote it. "
+                      "It may be wrong." if draft else "## My transcript", "",
+                      words, "", "[Transcript file](transcript.txt)", ""]
         else:
-            lines += ["_Not written yet._", ""]
-        for item in self.machine(folder):
+            lines += ["## My transcript", "", "_Not written yet._", ""]
+        for item in machine:
             source = "STAND-IN, not from Sign-Speak" if item["stand_in"] else "Sign-Speak API"
             lines += ["## Machine transcript (unedited)", "",
                       f"Machine-made by `{item['model']}`, {source}, {item['completed']}. It may be wrong.", "",
@@ -208,7 +216,7 @@ class Journal:
             meta = read_json(folder / "meta.json")
             if (self.jobs.get(entry_id) or {}).get("state") == "running":
                 raise Problem(409, "A translation is already running for this entry.")
-            self.jobs[entry_id] = {"state": "running", "model": model, "step": "starting"}
+            self.jobs[entry_id] = {"state": "running", "model": model, "step": "starting", "started": time.time()}
             if not self.stand_in:
                 meta["consent"] = datetime.now().astimezone().isoformat(timespec="seconds")
                 write_json(folder / "meta.json", meta)
@@ -216,20 +224,22 @@ class Journal:
                          daemon=True).start()
 
     def _work(self, entry_id, folder, video, model):
-        def progress(step):
+        def update(**fields):
             with self.lock:
-                self.jobs[entry_id] = {"state": "running", "model": model, "step": step}
+                self.jobs[entry_id] = {"model": model, "started": self.jobs[entry_id]["started"], **fields}
+
+        def progress(step):
+            update(state="running", step=step)
         try:
             self.client_factory().translate(folder / video, model, folder / "api-state.json",
                                             folder / "machine" / f"{model}.json", progress)
             with self.lock:
                 self.write_markdown(folder)
-                self.jobs[entry_id] = {"state": "done", "model": model}
+                update(state="done", ended=time.time())
         except Exception as error:  # the message is always one of our own
             message = str(error) if isinstance(error, ApiError) else \
                 f"The translation could not be finished ({type(error).__name__})."
-            with self.lock:
-                self.jobs[entry_id] = {"state": "failed", "model": model, "error": message}
+            update(state="failed", error=message, ended=time.time())
 
     def delete_upload(self, entry_id):
         folder = self.folder(entry_id)

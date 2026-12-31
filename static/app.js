@@ -2,6 +2,8 @@
 const $ = (id) => document.getElementById(id);
 const drafts = new Map(); // entry id -> unsaved { title, text }
 const polling = new Set();
+const arrived = new Set(); // entries whose translation finished while this page was open
+const offered = new Set(); // results already put in the box, so clearing it stays cleared
 let config = { models: [], max_video: 0 };
 let current = null; // the entry on screen; replies for any other entry never touch the screen
 let camera = null, recorder = null, pending = null, clock = null, session = 0;
@@ -207,34 +209,28 @@ function render(refill) {
   $("path").textContent = `${config.stand_in ? "data/stand-in" : "data"}/entries/${e.id}/entry.md`;
   $("markdown").textContent = e.markdown;
 
-  // Never replace something the person typed or saved.
-  const draft = drafts.get(e.id);
-  const newest = e.machine[e.machine.length - 1];
-  const prefill = !draft && e.transcript === null && newest;
-  if (refill || (prefill && !$("text").value)) {
+  if (refill) {
+    const draft = drafts.get(e.id);
     $("title").value = draft ? draft.title : e.title;
-    $("text").value = draft ? draft.text : e.transcript !== null ? e.transcript : newest ? newest.text : "";
+    $("text").value = draft ? draft.text : e.transcript || "";
   }
-  $("prefilled").hidden = !prefill;
+  fillFromMachine();
+  if (refill) saveResult("");
   renderSaveState();
 
   const ran = new Set(e.machine.map((m) => m.requested));
   const chosen = $("model").value;
   $("model").replaceChildren(...config.models.map((m) => el("option", { value: m, textContent: m + (ran.has(m) ? " (done)" : ""), disabled: ran.has(m) })));
   const free = config.models.filter((m) => !ran.has(m));
-  $("model").value = free.includes(chosen) ? chosen : free.includes("iris.5.glance") ? "iris.5.glance" : free[0] || "";
-  $("translate-box").hidden = running || !free.length;
+  // A stopped job comes first: the same model checks that job instead of starting a new one.
+  const unfinished = (e.unfinished || []).find((m) => free.includes(m));
+  const stopped = e.job && e.job.state === "failed" && free.includes(e.job.model) ? e.job.model : "";
+  $("model").value = running ? e.job.model : refill && (unfinished || stopped) ? unfinished || stopped : free.includes(chosen) ? chosen : free.includes("iris.5.glance") ? "iris.5.glance" : free[0] || "";
+  $("translate-box").hidden = !running && !free.length;
+  $("model").disabled = $("consent").disabled = running;
   renderTranslateButton();
 
-  $("steps").hidden = !running || e.job.step === "deleting";
-  if (running) {
-    const items = [...$("steps").children];
-    const at = items.findIndex((li) => li.dataset.step === e.job.step);
-    items.forEach((li, i) => { li.className = i < at ? "done" : i === at ? "now" : ""; });
-  }
-  const failed = e.job && e.job.state === "failed";
-  $("job-error").hidden = !failed;
-  $("job-error").textContent = failed ? e.job.error : "";
+  renderProgress(running, unfinished);
   $("btn-delete-upload").hidden = !e.uploaded || running;
 
   $("machine").replaceChildren(...e.machine.map((m) => {
@@ -250,14 +246,94 @@ function render(refill) {
         return el("li", {}, b);
       })));
     } else box.append(el("p", { textContent: m.text }));
-    if (m.text) box.append(el("button", { type: "button", className: "btn btn-secondary", textContent: "Add to my transcript", onclick: () => {
-      const old = $("text").value.trimEnd();
-      $("text").value = old ? old + "\n\n" + m.text : m.text;
-      edited();
-      $("text").focus();
-    } }));
+    // Only useful when the text box holds something else.
+    if (m.text) {
+      const add = el("button", { type: "button", className: "btn btn-secondary add", textContent: "Add to my transcript", onclick: () => {
+        const old = $("text").value.trimEnd();
+        $("text").value = old ? old + "\n\n" + m.text : m.text;
+        edited();
+        $("text").focus();
+      } });
+      add.dataset.text = m.text;
+      box.append(add);
+    }
     return box;
   }));
+  renderDraftNote();
+}
+
+// Puts a finished translation in the text box, but never over words that are already there.
+function fillFromMachine() {
+  const e = current;
+  const newest = [...e.machine].sort((a, b) => Date.parse(b.completed) - Date.parse(a.completed))[0];
+  if (!newest || !newest.text || offered.has(e.id + newest.requested)) return;
+  if (e.transcript !== null && !arrived.has(e.id)) return;
+  offered.add(e.id + newest.requested);
+  if ($("text").value.trim()) return;
+  $("text").value = newest.text;
+  if (drafts.has(e.id) || e.transcript !== null) drafts.set(e.id, { title: $("title").value, text: newest.text });
+}
+
+const words = (text) => text.trim().split(/\s+/).join(" ");
+const machineDraft = () => $("text").value.trim() && current.machine.find((m) => words(m.text) === words($("text").value));
+
+function renderDraftNote() {
+  const draft = machineDraft();
+  $("draft-note").hidden = !draft;
+  setText("draft-note", draft ? `${draft.stand_in ? "STAND-IN draft, not from Sign-Speak." : `Machine draft from Sign-Speak (${draft.model}).`} It may be wrong. Check it against your video and correct it here, then save.` : "");
+  document.querySelectorAll(".add").forEach((b) => { b.hidden = words($("text").value).includes(words(b.dataset.text)); });
+}
+
+/* ---------- Progress: directly under the Translate button, visual only ---------- */
+const STEP_TEXT = { starting: "Starting…", uploading: "Sending your video to Sign-Speak…", checking: "Sign-Speak is checking the video…", translating: "Sign-Speak is translating your signing…" };
+const startedAt = new Map(); // used only if the server does not report a start time
+
+function setText(id, text) { if ($(id).textContent !== text) $(id).textContent = text; } // no repeated announcements
+
+function renderProgress(running, unfinished) {
+  const job = current.job;
+  const state = running ? "running" : job ? job.state : unfinished ? "unfinished" : "";
+  $("progress").hidden = !state || (running && job.step === "deleting");
+  $("progress").className = "progress " + state;
+  $("steps").hidden = !running;
+  $("spinner").hidden = !running;
+  if (running) {
+    setText("progress-text", (current.stand_in ? "STAND-IN: " : "") + (STEP_TEXT[job.step] || STEP_TEXT.starting));
+    setText("progress-note", "This can take a few minutes. Your video is saved, and you can keep writing while you wait.");
+    const items = [...$("steps").children];
+    const at = items.findIndex((li) => li.dataset.step === job.step);
+    items.forEach((li, i) => { li.className = i < at ? "done" : i === at ? "now" : ""; });
+  } else if (state === "done") {
+    setText("progress-text", "✓ Translation finished");
+    setText("progress-note", machineDraft() ? "The English is in My transcript. Check it against your video."
+      : "Your own text was kept. The new translation is below, with a button to add it.");
+  } else if (state === "failed") {
+    setText("progress-text", "✕ The translation did not finish");
+    setText("progress-note", `${job.error} Your video is safe. ` + (unfinished
+      ? `Sign-Speak already has this job. Keep the model ${unfinished}, tick the box and press Check translation. That does not start a new job.`
+      : "To try again, tick the box and press Translate to English."));
+  } else if (state === "unfinished") {
+    setText("progress-text", "A translation was started but not collected");
+    setText("progress-note", `Keep the model ${unfinished}, tick the box and press Check translation. That does not start a new job.`);
+  }
+  tick();
+}
+
+function tick() {
+  const job = current && current.job;
+  if (!job || job.step === "deleting") return setText("elapsed", "");
+  if (job.state === "running" && !startedAt.has(current.id)) startedAt.set(current.id, Date.now() / 1000);
+  const from = job.started || startedAt.get(current.id);
+  const to = job.state === "running" ? Date.now() / 1000 : job.ended;
+  setText("elapsed", from && to ? mmss(Math.max(0, to - from)) : "");
+}
+setInterval(tick, 500);
+
+function saveResult(text, kind = "") {
+  $("save-result").className = "banner " + kind;
+  $("save-result").textContent = text;
+  $("save-result").hidden = !text;
+  if (text) $("save-result").scrollIntoView({ block: "nearest" });
 }
 
 function renderSaveState() {
@@ -266,12 +342,19 @@ function renderSaveState() {
   $("save-state").className = "badge " + (!dirty && saved ? "green" : "amber");
 }
 function renderTranslateButton() {
-  $("btn-translate").disabled = !(config.stand_in || (config.key && $("consent").checked));
+  const running = Boolean(current && current.job && current.job.state === "running");
+  const model = $("model").value;
+  $("btn-translate").textContent = running ? "Translating…"
+    : current && (current.unfinished || []).includes(model) ? "Check translation"
+    : current && current.machine.length ? "Translate again with this model" : "Translate to English";
+  $("btn-translate").disabled = running || !(config.stand_in || (config.key && $("consent").checked));
 }
 function edited() {
   if (!current) return;
   drafts.set(current.id, { title: $("title").value, text: $("text").value });
+  saveResult("");
   renderSaveState();
+  renderDraftNote();
 }
 
 async function save() {
@@ -279,21 +362,34 @@ async function save() {
   const id = current.id;
   const sent = { title: $("title").value, text: $("text").value };
   $("btn-save").disabled = true;
+  say("");
+  saveResult("Saving…");
   try {
     const entry = await post(`/api/entries/${id}/save`, sent);
     const draft = drafts.get(id);
     if (draft && draft.title === sent.title && draft.text === sent.text) drafts.delete(id); // keep anything typed meanwhile
-    if (current && current.id === id) { current = entry; render(false); say("Entry saved."); }
+    if (current && current.id === id) { current = entry; render(false); saveResult(`✓ Entry saved at ${new Date().toLocaleTimeString([], { timeStyle: "short" })} in ${$("path").textContent}${machineDraft() ? ". It is marked as an unedited machine draft." : ""}`, "green"); }
     refreshList().catch(() => {});
-  } catch (error) { say(error.message, "rose"); } finally { $("btn-save").disabled = false; }
+  } catch (error) {
+    const text = `✕ Not saved. ${error.message} Your text is still on this page.`;
+    if (current && current.id === id) saveResult(text, "rose"); else say(text, "rose");
+  } finally { $("btn-save").disabled = false; }
 }
 
 async function translate() {
   const id = current.id;
+  if ($("btn-translate").disabled) return;
   $("btn-translate").disabled = true;
+  say("");
   try {
     const entry = await post(`/api/entries/${id}/translate`, { model: $("model").value, consent: $("consent").checked, stand_in: config.stand_in });
-    if (current && current.id === id) { current = entry; render(false); }
+    startedAt.delete(id);
+    if (current && current.id === id) {
+      $("consent").checked = false; // sending again needs a new yes
+      current = entry;
+      render(false);
+      $("progress").scrollIntoView({ block: "nearest" });
+    }
     poll(id);
   } catch (error) { say(error.message, "rose"); renderTranslateButton(); }
 }
@@ -310,8 +406,12 @@ async function poll(id) {
       const running = entry.job && entry.job.state === "running";
       if (current && current.id === id) {
         current = entry;
-        render(false);
-        if (!running) say(entry.job && entry.job.state === "failed" ? "The translation did not finish. Your video is safe." : "Translation finished.", entry.job && entry.job.state === "failed" ? "rose" : "");
+        if (!running && entry.job && entry.job.state === "done") arrived.add(id);
+        render(!running && entry.job && entry.job.state === "failed" && !drafts.has(id));
+        if (!running) {
+          $("progress").scrollIntoView({ block: "nearest" });
+          if (machineDraft()) $("draft-note").scrollIntoView({ block: "nearest" });
+        }
       }
       if (!running) break;
     } catch (error) {
@@ -358,7 +458,7 @@ $("video").onerror = () => { $("video-problem").hidden = false; };
 $("video").ontimeupdate = () => document.querySelectorAll(".segments button").forEach((b) =>
   b.classList.toggle("now", $("video").currentTime >= Number(b.dataset.start) && $("video").currentTime < Number(b.dataset.end)));
 document.querySelectorAll(".speed").forEach((b) => { b.onclick = () => setSpeed(Number(b.dataset.speed)); });
-$("consent").onchange = renderTranslateButton;
+$("consent").onchange = $("model").onchange = renderTranslateButton;
 $("btn-translate").onclick = translate;
 $("btn-delete-upload").onclick = deleteUpload;
 $("title").oninput = $("text").oninput = edited;

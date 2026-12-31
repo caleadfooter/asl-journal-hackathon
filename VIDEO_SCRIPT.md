@@ -9,9 +9,9 @@ Sign it in ASL, or show it silently with captions. The caption column is the ful
 | 0:25-0:55 | Record with webcam, countdown, sign a short entry, stop | I press Record and sign. The countdown and the red border show when it is recording. Nothing depends on sound. |
 | 0:55-1:05 | Review, Use this video | I review it. I can record again, or use it. My original video is saved first. |
 | 1:05-1:20 | Consent text, tick, Translate | Nothing has been sent yet. The app tells me what Sign-Speak may do with the video. I agree, then press Translate. |
-| 1:20-1:35 | Upload, Check, Translate steps. Cut the wait and show "wait shortened" | Sign-Speak IRIS 5 translates my signing into an English draft. |
+| 1:20-1:35 | Progress panel: steps and timer. Cut the wait and show "wait shortened". The English appears in the text box | Sign-Speak IRIS 5 translates my signing. The timer shows it is working. The English draft goes straight into my text box. |
 | 1:35-1:55 | Click a line, play at 0.5x | Each line jumps to that moment in my video. I can slow it down and compare. |
-| 1:55-2:10 | Correct the text, save | The machine can be wrong, so I correct it. My words are saved separately. The machine version never changes. |
+| 1:55-2:10 | Correct the text in the box, Save entry, green "Entry saved" line | The machine can be wrong, so I correct it. My words are saved separately. The machine version never changes. |
 | 2:10-2:20 | Open "Show the Markdown file" | One plain file links the video, the machine transcript and my transcript. It is mine to keep. |
 | 2:20-2:30 | You, signing | ASL Journal. Built with the Sign-Speak API. Your signing stays the original. |
 

@@ -8,6 +8,8 @@ Each entry keeps three things separate, linked from one Markdown file:
 2. the untouched machine transcript, labelled with its model and time,
 3. your own edited transcript.
 
+Judges: see [JUDGES.md](JUDGES.md).
+
 ## Run it
 
 You need Python 3.10 or newer, a current Chrome or Edge, and a Sign-Speak API key (`s8k_...`) from https://client.sign-speak.com. There is nothing else to install.
@@ -30,7 +32,7 @@ You need Python 3.10 or newer, a current Chrome or Edge, and a Sign-Speak API ke
 3. Start the app: `python server.py`
 4. Open http://127.0.0.1:8765
 
-Press **Record with webcam**, sign, stop, review, then **Use this video**. Tick the consent box and press **Translate to English**. Correct the draft and save. **Upload a video** takes an MP4, MOV or WebM file instead.
+Press **Record with webcam**, sign, stop, review, then **Use this video**. Tick the consent box and press **Translate to English**. This can take a few minutes; a timer and the current step show that it is working. The English goes into the text box as a machine draft, unless you have already written there. Correct it, then press **Save entry**. If you save it unedited, `entry.md` says so. **Upload a video** takes an MP4, MOV or WebM file instead.
 
 On macOS and Linux the command may be `python3`.
 

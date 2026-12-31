@@ -1,0 +1,119 @@
+# Guide for judges
+
+## 1. What it does
+
+You sign a journal entry in ASL to your webcam.
+Sign-Speak IRIS 5 turns it into an English draft, and you correct it.
+Your video, the machine transcript and your own text are saved together on your computer.
+
+## 2. Try it with no key (1 minute)
+
+1. Open https://caleadfooter.github.io/asl-journal-hackathon/
+2. Play the video.
+3. Press **Replay the translation**. The English lines appear, and the text box fills in.
+4. Click a line to jump to that moment in the video.
+5. Edit the text. The saved journal entry below it changes as you type.
+
+This page replays one real, saved IRIS 5 result. It sends nothing and saves nothing.
+
+## 3. Run it live with your own key
+
+You need:
+
+- Python 3.10 or newer. There is nothing else to install.
+- Chrome or Edge.
+- A webcam, or a short ASL video (MP4, MOV or WebM).
+- A Sign-Speak API key that starts with `s8k_`, from https://client.sign-speak.com.
+
+Steps:
+
+1. **Download.** With git:
+
+   ```
+   git clone https://github.com/caleadfooter/asl-journal-hackathon.git
+   cd asl-journal-hackathon
+   ```
+
+   Or on the GitHub page, press **Code**, then **Download ZIP**. Unzip it and open a terminal in that folder.
+
+2. **Set your key** in that terminal. It is not shown as you paste it. Press Enter after pasting.
+
+   Windows PowerShell:
+
+   ```powershell
+   $env:SIGN_SPEAK_API_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Key' -AsSecureString)).Password
+   ```
+
+   macOS or Linux:
+
+   ```sh
+   read -rs SIGN_SPEAK_API_KEY && export SIGN_SPEAK_API_KEY
+   ```
+
+3. **Check the key.** This is free and uploads nothing. On macOS or Linux, use `python3` if `python` is not found.
+
+   ```
+   python signspeak.py check
+   ```
+
+4. **Start the app** in the same terminal, and leave it open:
+
+   ```
+   python server.py
+   ```
+
+5. Open http://127.0.0.1:8765
+6. Press **Record with webcam** and allow the camera. Press **Start recording**, sign, then press **Stop recording**. Or press **Upload a video** and choose a file.
+7. Watch it, then press **Use this video**. **Record again** starts over.
+8. Read the notice, tick the box, and press **Translate to English**.
+9. Correct the English in **My transcript**, add a title, and press **Save entry**.
+
+To stop the app, press Ctrl+C in the terminal.
+
+**No key?** Skip steps 2 and 3, and start with `python server.py --stand-in`. Every screen works, but the translations are made up and labelled STAND-IN. Nothing is sent.
+
+## 4. What you should see
+
+| Step | On screen |
+| - | - |
+| Check the key | `Key accepted. IRIS 5 models: iris.5.glimpse, iris.5.glance, iris.5.view, iris.5.gaze` |
+| Start the app | `ASL Journal (live): http://127.0.0.1:8765` |
+| Record | A 3, 2, 1 countdown, then a red border and a timer |
+| Use this video | "Video saved." and the entry opens |
+| Translate | A box under the button with a timer and three steps: Upload, Check video, Translate |
+| Finished | "✓ Translation finished". The English is in the text box, marked as a machine draft |
+| Save | A green line under the button: "✓ Entry saved at" the time, and the file's location |
+
+**How long it takes:** translation can take a few minutes, so watch the timer. In our five real runs, Sign-Speak took about 35 to 45 seconds for clips of 32 and 40 seconds. Upload time depends on your connection.
+
+Your entry is in `data/entries/`, in its own folder. `entry.md` links the video, the unchanged machine transcript and your text.
+
+## 5. If something goes wrong
+
+- **The translation seems stuck.** If the timer is moving, it is still working. Do not start another. You can keep writing.
+- **You see "The translation did not finish", or the app or computer stopped.** Your video is saved. Start the app again if needed and open the entry from **Entries**. If the button says **Check translation** once you tick the box, press it: this checks the job Sign-Speak already has and does not start a new one. If the button says **Translate to English**, no job was recorded, so pressing it starts a new job, which can use credit.
+- **Translate again with this model.** This button appears after a translation finishes. It runs a different model on the same video and uses more credit. You do not need it.
+- **"The camera could not start."** Allow the camera for this page in the browser, close other apps that use it, and try again. Or press **Upload a video**.
+- **"No API key found."** Stop the app, set the key again in the same terminal, and start the app from there.
+- **"Port 8765 is in use."** Run `python server.py --port 8766` and open http://127.0.0.1:8766.
+- **"This page is out of date."** Copy any unsaved text, then reload the page.
+- **"This video has data the app cannot check for location details."** Nothing was sent. Record with the webcam, or export the video again. Some phone videos cause this.
+
+## 6. Privacy and cost
+
+- A video goes to Sign-Speak only when you tick the box and press **Translate to English**. Sign-Speak may keep it and train on it permanently. Everyone in the video must agree.
+- Before sending, the app removes location, camera and date tags from a temporary copy. It does not check the picture or sound. Webcam recordings have no sound; an uploaded video's sound is sent.
+- Each translation uses your Sign-Speak credit. In our runs, the billed time was the length of the video, once for each model. See Sign-Speak's site for prices.
+- To delete an upload, open the entry and press **Delete the copy at Sign-Speak**. They say the file is purged within 14 days, and that transcripts are kept for 30 days. Deleting does not undo any training use.
+- Your key stays in the app on your computer and is sent only to Sign-Speak.
+- To delete an entry from your computer, delete its folder in `data/entries/`.
+
+## 7. What was tested
+
+**Tested with the real Sign-Speak API:** the key check, upload, all four IRIS 5 models on one clip, a real webcam recording translated in the app and saved, and deleting an upload from the command line.
+
+**Tested without the API:** browser-recorded MP4 and WebM, uploading a file, keyboard use, wide and narrow screens, reduced motion, failure and resume, and offline tests (`python -m unittest discover tests`).
+
+**Tested on:** Windows 11 with Python 3.12 and Chromium-based browsers.
+
+**Not tested:** macOS, Linux, Firefox, Safari, other Python versions, iPhone videos, WebM with the real API, and videos longer than about 40 seconds.

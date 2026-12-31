@@ -82,6 +82,8 @@ class FakeApi(BaseHTTPRequestHandler):
                 return self.fail(404, "not_found")
             return self.send(200, {"id": name, "status": api.file_status, "duration_sec": 12,
                                    "error": {"code": "unsupported_media", "message": "SECRET"}})
+        if api.job_down:
+            return self.fail(503, "overloaded")
         req = api.jobs[name]
         if api.job_error:
             return self.send(200, {"id": name, "status": "failed",
@@ -101,7 +103,7 @@ class Base(unittest.TestCase):
         self.api = ThreadingHTTPServer(("127.0.0.1", 0), FakeApi)
         for name, value in dict(log=[], uploads={}, by_idem={}, jobs={}, upload_error=None, create_errors=[],
                                 file_status="ready", job_error=None, request_id="req_1",
-                                marker=None).items():
+                                marker=None, job_down=False).items():
             setattr(self.api, name, value)
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
@@ -351,6 +353,15 @@ class ServerTests(Base):
                      "iris.5.glance-2026"):
             self.assertIn(part, entry["markdown"])
 
+    def test_unedited_draft_is_not_called_my_transcript(self):
+        entry_id = self.new()
+        self.translate(entry_id)
+        self.finish(entry_id)
+        for text, mine in (("video A\n", False), ("video A, corrected", True)):
+            entry = self.ask("POST", f"/api/entries/{entry_id}/save", {"title": "", "text": text})[1]
+            self.assertEqual("## My transcript" in entry["markdown"], mine)
+            self.assertEqual("## Transcript (machine draft, not edited)" in entry["markdown"], not mine)
+
     def test_two_entries_do_not_cross(self):
         a, b = self.new(MP4), self.new(WEBM)
         self.translate(a), self.translate(b)
@@ -368,6 +379,47 @@ class ServerTests(Base):
         self.translate(entry_id)
         self.assertEqual(self.finish(entry_id)["job"]["state"], "done")
         self.assertEqual(len(self.posts("/v1/files")), 1)
+
+    def test_unfinished_job_is_resumed_not_repeated(self):
+        """A job that stops after it was created is checked again, also after a restart."""
+        entry_id = self.new()
+        self.api.job_down = True
+        self.translate(entry_id)
+        entry = self.finish(entry_id)
+        self.assertEqual((entry["job"]["state"], entry["unfinished"]), ("failed", ["iris.5.glance"]))
+        self.assertGreaterEqual(entry["job"]["ended"], entry["job"]["started"])
+        self.app.journal = self.journal = server.Journal(self.dir / "data", self.client)  # a restart
+        entry = self.ask("GET", f"/api/entries/{entry_id}")[1]
+        self.assertEqual((entry["job"], entry["unfinished"]), (None, ["iris.5.glance"]))
+        self.api.job_down = False
+        self.translate(entry_id)
+        entry = self.finish(entry_id)
+        self.assertEqual((entry["job"]["state"], entry["unfinished"]), ("done", []))
+        self.assertEqual((len(self.posts("/v1/files")), len(self.posts("/v1/sign/translations"))), (1, 1))
+
+    def test_a_running_job_reports_its_start_and_blocks_a_second(self):
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+
+        class Slow(server.StandInClient):
+            def translate(self, *args, **kw):
+                gate.wait(5)
+                return super().translate(*args, **kw)
+        self.app.journal = server.Journal(self.dir / "slow", lambda: Slow(0), stand_in=True)
+        entry_id = self.new()
+        self.assertEqual(self.translate(entry_id).status, 200)
+        job = self.ask("GET", f"/api/entries/{entry_id}")[1]["job"]
+        self.assertEqual(job["state"], "running")
+        self.assertAlmostEqual(job["started"], time.time(), delta=5)
+        self.assertEqual(self.translate(entry_id).status, 409)
+        gate.set()
+        self.assertEqual(self.finish(entry_id)["job"]["started"], job["started"])
+
+    def test_results_show_beside_the_button_pressed(self):
+        page = (server.ROOT / "static" / "index.html").read_text(encoding="utf-8")
+        for button, result in (("btn-save", "save-result"), ("btn-translate", "progress")):
+            self.assertLess(page.index(f'id="{button}"'), page.index(f'id="{result}"'))
+            self.assertLess(page.index(f'id="{result}"') - page.index(f'id="{button}"'), 300)
 
     def test_delete_upload(self):
         entry_id = self.new()

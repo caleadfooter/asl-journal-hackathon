@@ -75,10 +75,17 @@
               </label>
               <button type="button" id="btn-translate" class="btn btn-primary" disabled>Translate to English</button>
             </div>
-            <ol id="steps" class="steps" hidden>
-              <li data-step="uploading">Upload</li><li data-step="checking">Check video</li><li data-step="translating">Translate</li>
-            </ol>
-            <p id="job-error" class="banner rose" hidden></p>
+            <div id="progress" class="progress" hidden>
+              <div class="progress-head">
+                <span id="spinner" class="spinner" aria-hidden="true"></span>
+                <strong id="progress-text" role="status"></strong>
+                <span id="elapsed" class="elapsed" aria-hidden="true"></span>
+              </div>
+              <ol id="steps" class="steps">
+                <li data-step="uploading">Upload</li><li data-step="checking">Check video</li><li data-step="translating">Translate</li>
+              </ol>
+              <p id="progress-note" class="small"></p>
+            </div>
             <div id="machine"></div>
             <button type="button" id="btn-delete-upload" class="btn btn-ghost" hidden>Delete the copy at Sign-Speak</button>
           </div>
@@ -88,13 +95,14 @@
             <label for="title">Title</label>
             <input type="text" id="title" maxlength="200" placeholder="Untitled entry">
             <label for="text">Transcript</label>
-            <textarea id="text" rows="12" placeholder="Write here, or translate the video and correct the result."></textarea>
-            <p id="prefilled" class="muted small" hidden>Copied from the machine transcript. Check it against your video, then save.</p>
+            <p id="draft-note" class="banner amber small" role="status" hidden></p>
+            <textarea id="text" rows="12" placeholder="Write here, or translate the video and the English appears here."></textarea>
             <div class="row">
               <button type="button" id="btn-save" class="btn btn-primary">Save entry</button>
               <span class="muted small">or Ctrl+S</span>
             </div>
-            <p class="small">Saved as <code id="path"></code></p>
+            <p id="save-result" class="banner" role="status" hidden></p>
+            <p class="small">This entry's file: <code id="path"></code></p>
             <details><summary>Show the Markdown file</summary><pre id="markdown" tabindex="0"></pre></details>
           </div>
         </div>
