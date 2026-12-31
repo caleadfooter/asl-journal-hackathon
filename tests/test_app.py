@@ -415,6 +415,14 @@ class ServerTests(Base):
         gate.set()
         self.assertEqual(self.finish(entry_id)["job"]["started"], job["started"])
 
+    def test_every_model_is_described(self):
+        script = (server.ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        described = script.split("MODEL_ABOUT = {")[1].split("};")[0]
+        for model in signspeak.MODELS:
+            self.assertIn(f'"{model}": "', described)
+            for guide in ("README.md", "JUDGES.md"):
+                self.assertIn(f"| `{model}` |", (server.ROOT / guide).read_text(encoding="utf-8"))
+
     def test_results_show_beside_the_button_pressed(self):
         page = (server.ROOT / "static" / "index.html").read_text(encoding="utf-8")
         for button, result in (("btn-save", "save-result"), ("btn-translate", "progress")):

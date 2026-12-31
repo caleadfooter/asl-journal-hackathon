@@ -57,6 +57,15 @@ To look around without a key, run `python server.py --stand-in`. Every translati
 | `GET /v1/sign/translations/{id}` | Poll to completion; save the exact reply |
 | `DELETE /v1/files/{id}` | Remove the uploaded copy |
 
+You can choose the model for each translation. The app shows this under the selector:
+
+| Model | What Sign-Speak says |
+| - | - |
+| `iris.5.glimpse` | The fastest |
+| `iris.5.glance` | A good balance of speed and accuracy. Selected by default in this app |
+| `iris.5.view` | Slower than Glance, but more accurate on long video |
+| `iris.5.gaze` | The slowest, but the most accurate on long video |
+
 IDs are saved as soon as they arrive. After a crash, restart or timeout, open the entry and press Translate again with the same model; the app then normally checks the same job. If the upload is gone and no job ID was saved, it starts a new job, which may be charged. The app stops on payment and quota errors. It shows error codes, never server messages or your content.
 
 ## What is new

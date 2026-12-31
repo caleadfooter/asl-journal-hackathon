@@ -4,6 +4,13 @@ const drafts = new Map(); // entry id -> unsaved { title, text }
 const polling = new Set();
 const arrived = new Set(); // entries whose translation finished while this page was open
 const offered = new Set(); // results already put in the box, so clearing it stays cleared
+// From https://docs.sign-speak.com/ (Choosing a recognition model). Claims are Sign-Speak's, not ours.
+const MODEL_ABOUT = {
+  "iris.5.glimpse": "Glimpse: the fastest.",
+  "iris.5.glance": "Glance: a good balance of speed and accuracy.",
+  "iris.5.view": "View: slower than Glance, but more accurate on long video.",
+  "iris.5.gaze": "Gaze: the slowest, but the most accurate on long video.",
+};
 let config = { models: [], max_video: 0 };
 let current = null; // the entry on screen; replies for any other entry never touch the screen
 let camera = null, recorder = null, pending = null, clock = null, session = 0;
@@ -344,6 +351,7 @@ function renderSaveState() {
 function renderTranslateButton() {
   const running = Boolean(current && current.job && current.job.state === "running");
   const model = $("model").value;
+  setText("model-about", MODEL_ABOUT[model] ? `${MODEL_ABOUT[model]} (Sign-Speak's description)` : "");
   $("btn-translate").textContent = running ? "Translating…"
     : current && (current.unfinished || []).includes(model) ? "Check translation"
     : current && current.machine.length ? "Translate again with this model" : "Translate to English";

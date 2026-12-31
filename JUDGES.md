@@ -68,6 +68,17 @@ Steps:
 8. Read the notice, tick the box, and press **Translate to English**.
 9. Correct the English in **My transcript**, add a title, and press **Save entry**.
 
+**Which model?** Keep `iris.5.glance`, or choose another before step 8. A line under the selector describes your choice:
+
+| Model | What Sign-Speak says |
+| - | - |
+| `iris.5.glimpse` | The fastest |
+| `iris.5.glance` | A good balance of speed and accuracy. Selected by default in this app |
+| `iris.5.view` | Slower than Glance, but more accurate on long video |
+| `iris.5.gaze` | The slowest, but the most accurate on long video |
+
+Our clips were short (32 and 40 seconds), so we did not test the long-video claims.
+
 To stop the app, press Ctrl+C in the terminal.
 
 **No key?** Skip steps 2 and 3, and start with `python server.py --stand-in`. Every screen works, but the translations are made up and labelled STAND-IN. Nothing is sent.
