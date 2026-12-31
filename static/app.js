@@ -1,6 +1,6 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const BUILD = 11; // must match server.py
+const BUILD = 12; // must match server.py
 const drafts = new Map(); // entry id -> words not saved yet: { title, text, base, parents }
 const polling = new Set();
 const arrived = new Set(); // entries whose translation finished while this page was open
@@ -79,20 +79,26 @@ function dates(iso) {
   const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   return [when(iso), d.toLocaleDateString([], { dateStyle: "full" }), d.toLocaleDateString(), day].join("\n");
 }
+let tagFilter = "";
+const hasTag = (e) => !tagFilter || e.tags.some((t) => t.toLowerCase() === tagFilter.toLowerCase());
+const searchTerms = () => fold($("search").value.trim()).split(/\s+/).filter(Boolean);
+const shownEntries = () => entries.filter((e) => hasTag(e) && matches(e, searchTerms()));
 function matches(e, terms) {
   const draft = drafts.get(e.id) || e;
-  const all = fold([draft.title, draft.text || "", e.translation || "", dates(e.date), e.title ? "" : "Untitled entry"].join("\n"));
+  const all = fold([draft.title, draft.text || "", e.translation || "", ...e.tags, ...e.tags.map((t) => "#" + t), dates(e.date), e.title ? "" : "Untitled entry"].join("\n"));
   return terms.every((t) => all.includes(t));
 }
 
 function renderList() {
-  const typed = $("search").value.trim(), terms = fold(typed).split(/\s+/).filter(Boolean);
-  const found = entries.filter((e) => matches(e, terms));
+  const typed = $("search").value.trim(), found = shownEntries();
+  $("btn-clear-tag").hidden = !tagFilter;
+  setText("btn-clear-tag", `Tag: ${tagFilter} ✕`);
+  $("btn-clear-tag").setAttribute("aria-label", `Stop showing only the tag ${tagFilter}`);
   const focused = document.activeElement.closest && document.activeElement.closest("#entries button");
   $("no-entries").hidden = entries.length > 0;
   $("search-box").hidden = !entries.length;
   $("btn-clear-search").hidden = !typed;
-  setText("search-status", !typed ? "" : found.length ? `${found.length} of ${entries.length} entries match` : `No matches for “${typed}”.`);
+  setText("search-status", !typed && !tagFilter ? "" : found.length ? `${found.length} of ${entries.length} entries match` : typed ? `No matches for “${typed}”.` : "No entries have this tag.");
   $("entries").replaceChildren(...found.map((e) => {
     const draft = drafts.get(e.id);
     const status = problems.has(e.id) ? "Not saved, open to see why" : draft ? "Unsaved changes" : !e.video ? (e.saved ? "Written, saved" : "Written, empty")
@@ -103,6 +109,8 @@ function renderList() {
     if (current && current.id === e.id) button.setAttribute("aria-current", "true");
     return el("li", {}, button);
   }));
+  if (!$("calendar-view").hidden) renderCalendar();
+  if (!$("tags-view").hidden) renderAllTags();
   if (focused) { const same = $("entries").querySelector(`[data-id="${focused.dataset.id}"]`); if (same) same.focus(); }
 }
 
@@ -230,7 +238,7 @@ function okToLeave() {
 }
 function view(name) {
   if (name === "new-view") $("new-view").insertBefore($("recorder"), $("write-row"));
-  for (const id of ["new-view", "entry-view", "trash-view", "export-view"]) $(id).hidden = id !== name;
+  for (const id of ["new-view", "entry-view", "trash-view", "export-view", "calendar-view", "tags-view"]) $(id).hidden = id !== name;
 }
 function newEntry() {
   if (!okToLeave()) return;
@@ -249,7 +257,7 @@ async function writeEntry() {
   $("btn-write").disabled = true;
   try {
     const entry = await post("/api/written-entries", {});
-    $("search").value = "";
+    $("search").value = tagFilter = "";
     resetStage();
     say("");
     show(entry);
@@ -358,8 +366,9 @@ function render(refill) {
     if (!draft) e.machine.forEach((m) => offered.delete(e.id + m.requested)); // nobody has cleared it here
   }
   fillFromMachine();
-  if (refill) { saveResult(""); $("delete-box").hidden = $("date-box").hidden = true; }
+  if (refill) { saveResult(""); $("delete-box").hidden = $("date-box").hidden = $("tag-error").hidden = true; }
   renderDate();
+  renderTags();
   $("btn-delete").disabled = running;
   if (running) $("delete-box").hidden = true;
 
@@ -1034,6 +1043,119 @@ async function restore(e, button) {
   } catch (error) { button.disabled = false; say(error.message, "rose"); }
 }
 
+/* ---------- Pages beside an entry ---------- */
+function openPage(name) {
+  if (!okToLeave()) return false;
+  leave();
+  $("video").pause();
+  resetStage();
+  say("");
+  view(name);
+  $("main").focus();
+  renderList();
+  refreshList().catch((e) => say(e.message, "rose"));
+  return true;
+}
+
+/* ---------- Tags ---------- */
+// Every tag with how many entries have it. Differences in capitals do not count.
+function tagCounts() {
+  const counts = new Map();
+  for (const t of entries.flatMap((e) => e.tags)) {
+    const key = t.toLowerCase(), have = counts.get(key);
+    counts.set(key, { name: have ? have.name : t, count: (have ? have.count : 0) + 1 });
+  }
+  return [...counts.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+function renderTags() {
+  $("tags").replaceChildren(...current.tags.map((t) => el("li", {}, el("span", { textContent: t }),
+    el("button", { type: "button", ariaLabel: `Remove the tag ${t}`, title: "Remove", textContent: "✕", onclick: () => changeTag({ remove: t }) }))));
+  $("tag-names").replaceChildren(...tagCounts().map((t) => el("option", { value: t.name })));
+}
+async function changeTag(change) {
+  const id = current.id;
+  $("tag-error").hidden = true;
+  try {
+    const entry = await take(id, () => post(`/api/entries/${id}/tags`, change));
+    if (current && current.id === id) { if (change.add) $("tag-input").value = ""; update(entry); $("tag-input").focus(); }
+    await refreshList();
+    if (current && current.id === id) renderTags();
+  } catch (error) { $("tag-error").textContent = "✕ " + error.message; $("tag-error").hidden = false; }
+}
+const addTag = () => { if ($("tag-input").value.trim()) changeTag({ add: $("tag-input").value }); };
+function renderAllTags() {
+  const all = tagCounts();
+  $("no-tags").hidden = all.length > 0;
+  $("all-tags").replaceChildren(...all.map((t) => el("li", {}, el("button", { type: "button", onclick: () => showTag(t.name),
+    ariaLabel: `${t.name}, ${count(t.count)}` }, t.name, el("span", { textContent: t.count })))));
+}
+function showTag(name) {
+  tagFilter = name;
+  $("search").value = "";
+  renderList();
+  const first = $("entries").querySelector("button");
+  if (first) first.focus();
+}
+
+/* ---------- Calendar: one month, with the entries of the chosen day below it ---------- */
+let month = null, chosenDay = ""; // the first of the month shown, and a day like 2026-12-31
+const dayKey = (d) => localMinute(d).slice(0, 10);
+const firstWeekday = () => { try { const l = new Intl.Locale(navigator.language); return ((l.getWeekInfo ? l.getWeekInfo() : l.weekInfo).firstDay) % 7; } catch { return 0; } };
+
+function openCalendar() {
+  if (!month) goToday(false);
+  if (openPage("calendar-view")) renderCalendar();
+}
+function goToday(render = true) {
+  const now = new Date();
+  month = new Date(now.getFullYear(), now.getMonth(), 1);
+  chosenDay = dayKey(now);
+  if (render) renderCalendar();
+}
+function moveMonth(by) {
+  month = new Date(month.getFullYear(), month.getMonth() + by, 1);
+  chosenDay = "";
+  renderCalendar();
+}
+function renderCalendar() {
+  const byDay = new Map();
+  for (const e of shownEntries()) { const key = dayKey(e.date); byDay.set(key, [...(byDay.get(key) || []), e]); }
+  const filters = [tagFilter && `the tag “${tagFilter}”`, $("search").value.trim() && `“${$("search").value.trim()}”`].filter(Boolean);
+  $("calendar-filter").hidden = !filters.length;
+  $("calendar-filter").textContent = `Only entries that match ${filters.join(" and ")}.`;
+  setText("month-name", month.toLocaleDateString([], { month: "long", year: "numeric" }));
+  const start = firstWeekday(), at = new Date(month);
+  at.setDate(1 - ((month.getDay() - start + 7) % 7));
+  $("month").tHead.replaceChildren(el("tr", {}, ...[...Array(7)].map((_, i) => {
+    const d = new Date(2023, 0, 1 + start + i); // January 1, 2023 was a Sunday
+    return el("th", { scope: "col", abbr: d.toLocaleDateString([], { weekday: "long" }), textContent: d.toLocaleDateString([], { weekday: "short" }) });
+  })));
+  const focused = document.activeElement.dataset.day, rows = [], today = dayKey(new Date());
+  do {
+    rows.push(el("tr", {}, ...[...Array(7)].map(() => {
+      const key = dayKey(at), found = byDay.get(key) || [], number = at.getDate(), inside = at.getMonth() === month.getMonth();
+      const name = at.toLocaleDateString([], { dateStyle: "full" });
+      at.setDate(number + 1);
+      const cell = el("td", { className: [inside ? "" : "outside", key === today ? "today" : ""].join(" ").trim() });
+      if (!inside) return cell;
+      if (!found.length) { cell.append(el("span", { className: "day", textContent: number })); return cell; }
+      const b = el("button", { type: "button", className: "day", ariaLabel: `${name}, ${count(found.length)}`, onclick: () => { chosenDay = key; renderCalendar(); } },
+        String(number), el("span", { className: "dots", textContent: "●".repeat(Math.min(found.length, 3)) }));
+      b.dataset.day = key;
+      b.setAttribute("aria-pressed", String(key === chosenDay));
+      cell.append(b);
+      return cell;
+    })));
+  } while (at.getMonth() === month.getMonth() && rows.length < 6);
+  $("month").tBodies[0].replaceChildren(...rows);
+  if (focused) { const same = $("month").querySelector(`[data-day="${focused}"]`); if (same) same.focus(); }
+  const found = byDay.get(chosenDay) || [];
+  setText("day-name", chosenDay ? new Date(chosenDay + "T12:00").toLocaleDateString([], { dateStyle: "full" }) : byDay.size ? "Choose a day to see its entries." : "");
+  $("day-entries").replaceChildren(...(chosenDay && !found.length ? [el("li", { className: "muted", textContent: "No entries on this day." })] : found.map((e) => el("li", {},
+    el("button", { type: "button", onclick: () => openEntry(e.id) }, e.title || "Untitled entry",
+      el("span", { textContent: new Date(e.date).toLocaleTimeString([], { timeStyle: "short" }) + (e.tags.length ? ` · ${e.tags.join(", ")}` : "") }))))));
+}
+
 /* ---------- Export and print ---------- */
 let exporting = null; // the entry this was opened from, if any
 const radio = (name) => document.querySelector(`input[name="${name}"]:checked`).value;
@@ -1094,6 +1216,7 @@ const printText = () => runExport(async (ids) => {
   if (!texts.length) throw new Error("There are no entries to print.");
   $("print-area").replaceChildren(...texts.map((e) => el("article", {}, el("h1", { textContent: e.title }),
     el("p", { className: "print-date", textContent: new Date(e.date).toLocaleString([], { dateStyle: "full", timeStyle: "short" }) }),
+    ...(e.tags.length ? [el("p", { className: "print-note", textContent: `Tags: ${e.tags.join(", ")}` })] : []),
     el("div", { className: "print-text", textContent: e.text }), ...e.notes.map((textContent) => el("p", { className: "print-note", textContent })))));
   document.body.classList.add("printing");
   $("export-result").hidden = true;
@@ -1138,6 +1261,15 @@ $("btn-date-cancel").onclick = closeDate;
 $("date-box").onkeydown = (e) => { if (e.key === "Escape") closeDate(); else if (e.key === "Enter" && e.target.id === "date-input") saveDate($("date-input").value); };
 $("btn-delete").onclick = askDelete;
 $("btn-trash").onclick = openTrash;
+$("btn-calendar").onclick = openCalendar;
+$("btn-month-back").onclick = () => moveMonth(-1);
+$("btn-month-next").onclick = () => moveMonth(1);
+$("btn-today").onclick = () => goToday();
+$("calendar-view").onkeydown = (e) => { if (e.key === "PageUp" || e.key === "PageDown") { e.preventDefault(); moveMonth(e.key === "PageUp" ? -1 : 1); $("btn-month-back").focus(); } };
+$("btn-tags").onclick = () => { if (openPage("tags-view")) renderAllTags(); };
+$("btn-clear-tag").onclick = () => { tagFilter = ""; renderList(); $("search").focus(); };
+$("btn-tag").onclick = addTag;
+$("tag-input").onkeydown = (e) => { if (e.key === "Enter") addTag(); };
 $("btn-export-all").onclick = () => openExport(null);
 $("btn-export-entry").onclick = () => openExport(current);
 $("btn-export-back").onclick = () => openEntry(exporting.id);

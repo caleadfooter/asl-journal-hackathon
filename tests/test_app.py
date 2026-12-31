@@ -739,6 +739,27 @@ class ServerTests(Base):
         self.assertEqual(list(self.journal.outbox.iterdir()), [])
         self.exported([a], "complete")  # still works afterwards
 
+    def test_tags(self):
+        a, b = self.written()["id"], self.new()
+        tag = lambda i, **change: self.ask("POST", f"/api/entries/{i}/tags", change)  # noqa: E731
+        self.assertEqual(tag(a, add="  #Family   trip ")[1]["tags"], ["Family trip"])
+        self.assertEqual(tag(b, add="family TRIP")[1]["tags"], ["Family trip"])  # spelled the same everywhere
+        self.assertEqual(tag(a, add="Family trip")[1]["tags"], ["Family trip"])
+        entry = tag(a, add='caf\u00e9 "x"')[1]
+        self.assertIn('tags: ["Family trip", "caf\u00e9 \\"x\\""]\n', entry["markdown"])
+        self.assertEqual((entry["transcript"], entry["title"]), ("I wrote this.", "Rain"))
+        for bad in ({"add": ""}, {"add": " # "}, {"add": 5}, {"remove": []}, {"add": "x" * 41}, {"add": "a\u0000b"}):
+            self.assertEqual(tag(a, **bad)[0].status, 400)
+        self.assertEqual({tuple(e["tags"]) for e in self.ask("GET", "/api/entries")[1]}, {("Family trip", 'caf\u00e9 "x"'), ("Family trip",)})
+        self.assertIn("Tags: Family trip, caf\u00e9", self.exported([a], "text")[1].decode("utf-8"))
+        with zipfile.ZipFile(io.BytesIO(self.exported([b], "complete")[1])) as z:
+            self.assertIn('tags: ["Family trip"]', next(z.read(n).decode() for n in z.namelist() if n.endswith("entry.md")))
+        self.assertEqual(tag(a, remove="family trip")[1]["tags"], ['caf\u00e9 "x"'])
+        self.assertNotIn("tags:", tag(b, remove="Family trip")[1]["markdown"])
+        for n in range(20):
+            tag(b, add=f"t{n}")
+        self.assertEqual(tag(b, add="one more")[0].status, 400)
+
     def test_trash_list_is_empty_without_a_folder_and_needs_our_host(self):
         self.assertEqual(self.ask("GET", "/api/trash")[1]["entries"], [])
         self.assertEqual(self.ask("POST", "/api/trash/sweep", {})[1]["entries"], [])

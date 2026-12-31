@@ -40,7 +40,9 @@ Sign-Speak's translation never changes. **Edit this translation** puts it in **M
 
 **Change date**, at the top of an entry, sets the date and time it is listed and found under. The time it was created is kept, and its folder keeps its name.
 
-**Search** looks through titles, journal text, Sign-Speak's translations and dates, on your computer only. An entry matches when it has every word you type.
+**Calendar** shows a month and the entries of each day. **Tags** group entries: add or remove them inside an entry, and choose one under **Tags** to see only its entries. Tags are also in `entry.md` and in exports.
+
+**Search** looks through titles, journal text, Sign-Speak's translations, tags and dates, on your computer only. An entry matches when it has every word you type.
 
 **Export or print**, for one entry or all of them:
 

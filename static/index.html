@@ -30,8 +30,11 @@
         <p id="search-status" class="small" role="status"></p>
         <button type="button" id="btn-clear-search" class="btn btn-ghost" hidden>Clear search</button>
       </div>
+      <button type="button" id="btn-clear-tag" class="btn btn-ghost" hidden></button>
       <ul id="entries"></ul>
       <p id="no-entries" class="muted" hidden>No entries yet.</p>
+      <button type="button" id="btn-calendar" class="btn btn-ghost">Calendar</button>
+      <button type="button" id="btn-tags" class="btn btn-ghost">Tags</button>
       <button type="button" id="btn-export-all" class="btn btn-ghost">Export or print</button>
       <button type="button" id="btn-trash" class="btn btn-ghost">Deleted entries</button>
     </nav>
@@ -87,6 +90,27 @@
         <div id="trash-result" class="banner" role="status" hidden></div>
         <ul id="trash" class="trash"></ul>
         <p id="no-trash" class="muted" hidden>No deleted entries.</p>
+      </section>
+
+      <section id="calendar-view" class="card" aria-labelledby="calendar-title" hidden>
+        <h1 id="calendar-title">Calendar</h1>
+        <div class="row month-row">
+          <button type="button" id="btn-month-back" class="btn btn-secondary" aria-label="Previous month">←</button>
+          <h2 id="month-name" role="status"></h2>
+          <button type="button" id="btn-month-next" class="btn btn-secondary" aria-label="Next month">→</button>
+          <button type="button" id="btn-today" class="btn btn-ghost">Today</button>
+        </div>
+        <p id="calendar-filter" class="small muted" hidden></p>
+        <table id="month" class="month" aria-labelledby="month-name"><thead></thead><tbody></tbody></table>
+        <h2 id="day-name" tabindex="-1"></h2>
+        <ul id="day-entries" class="entry-list"></ul>
+      </section>
+
+      <section id="tags-view" class="card" aria-labelledby="tags-title" hidden>
+        <h1 id="tags-title">Tags</h1>
+        <p>Choose a tag to see its entries. Add tags inside an entry.</p>
+        <ul id="all-tags" class="tags"></ul>
+        <p id="no-tags" class="muted" hidden>No tags yet. Open an entry and add one, such as “family” or “travel”.</p>
       </section>
 
       <section id="export-view" class="card" aria-labelledby="export-title" hidden>
@@ -181,6 +205,15 @@
               <span class="muted small">Saves by itself as you write</span>
             </div>
             <p id="save-result" class="banner" role="status" hidden></p>
+            <div id="tag-box" role="group" aria-labelledby="tag-label">
+              <span id="tag-label" class="small"><strong>Tags</strong></span>
+              <ul id="tags" class="tags"></ul>
+              <label for="tag-input" class="sr-only">Add a tag</label>
+              <input type="text" id="tag-input" list="tag-names" maxlength="60" autocomplete="off" placeholder="Add a tag">
+              <datalist id="tag-names"></datalist>
+              <button type="button" id="btn-tag" class="btn btn-ghost">Add</button>
+              <p id="tag-error" class="small" role="alert" hidden></p>
+            </div>
             <section id="conflict" class="result" aria-labelledby="conflict-heading" hidden>
               <h3 id="conflict-heading">The version saved elsewhere</h3>
               <p id="conflict-title" class="small muted"></p>

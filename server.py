@@ -31,7 +31,7 @@ STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
           "/style.css": ("style.css", "text/css")}
 ENTRY_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}")
 REV = re.compile(r"[\w-]{8,64}")
-BUILD = 11  # raise together with BUILD in static/app.js when the two must match
+BUILD = 12  # raise together with BUILD in static/app.js when the two must match
 TRASH_DAYS = (0, 7, 30, 90)  # 0: never removed by itself
 MAX_VIDEO = 500 * 1024 * 1024
 MAX_JSON = 1024 * 1024
@@ -234,6 +234,7 @@ class Journal:
         with self.lock:
             for meta in self.list():
                 if not meta["video"] and not meta["title"] and not meta["text"] and meta["date"] == meta["created"] \
+                        and not meta["tags"] \
                         and abs((now - datetime.fromisoformat(meta["created"])).total_seconds()) < 3600:
                     return meta["id"]
             entry_id = now.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(4)
@@ -291,7 +292,7 @@ class Journal:
             meta = read_json(folder / "meta.json")
             text = folder / "transcript.txt"
             state = read_json(folder / "api-state.json", {})
-            return {**meta, "date": entry_date(meta), "rev": self.rev(meta, folder), "machine": self.machine(folder), "job": self.jobs.get(entry_id),
+            return {**meta, "date": entry_date(meta), "tags": meta.get("tags", []), "rev": self.rev(meta, folder), "machine": self.machine(folder), "job": self.jobs.get(entry_id),
                     "uploaded": bool(state.get("file_id")),
                     # Started at Sign-Speak, result not fetched. Translating again with this model only checks it.
                     "unfinished": [m for m in MODELS if state.get("runs", {}).get(
@@ -306,11 +307,39 @@ class Journal:
             result = []
             for folder, meta in self.folders(self.entries):
                 text, machine = folder / "transcript.txt", self.machine(folder)
-                result.append({**meta, "date": entry_date(meta), "saved": text.exists(), "translated": bool(machine),
+                result.append({**meta, "date": entry_date(meta), "tags": meta.get("tags", []), "saved": text.exists(), "translated": bool(machine),
                                "text": text.read_text(encoding="utf-8", errors="replace") if text.exists() else "",
                                "translation": "\n".join(m["text"] for m in machine)})
             # By the time on the clock, so a chosen date (no time zone) and a creation time compare.
             return sorted(result, key=lambda e: (datetime.fromisoformat(e["date"]).replace(tzinfo=None), e["id"]), reverse=True)
+
+    def tag(self, entry_id, add=None, remove=None):
+        """Adds or removes one tag, so two windows cannot undo each other's tags."""
+        for value in (add, remove):
+            if value is not None and not isinstance(value, str):
+                raise Problem(400, "Enter a tag.")
+        with self.lock:
+            folder = self.folder(entry_id)
+            meta = read_json(folder / "meta.json")
+            tags = meta.get("tags", [])
+            if add is not None:
+                name = " ".join(add.replace(",", " ").split()).lstrip("#").strip()
+                if not name or not name.isprintable():
+                    raise Problem(400, "Enter a tag.")
+                if len(name) > 40:
+                    raise Problem(400, "A tag can have up to 40 characters.")
+                # The same tag is spelled the same way in every entry.
+                name = next((t for e in self.list() for t in e["tags"] if t.casefold() == name.casefold()), name)
+                if name not in tags:
+                    if len(tags) >= 20:
+                        raise Problem(400, "An entry can have up to 20 tags.")
+                    tags = [*tags, name]
+            if remove is not None:
+                tags = [t for t in tags if t.casefold() != remove.casefold()]
+            meta["tags"] = tags
+            write_json(folder / "meta.json", meta)
+            self.write_markdown(folder)
+            return self.view(entry_id)
 
     def set_date(self, entry_id, value):
         """Changes the date shown. The creation time and the folder name never change. None goes back to it."""
@@ -459,6 +488,7 @@ class Journal:
         diff = None
         lines = ["---", f"title: {json.dumps(title, ensure_ascii=False)}", *([f"date: {meta['date']}"] if meta.get("date") else []), f"created: {meta['created']}",
                  *([f"edited: {meta['edited']}"] if meta.get("edited") else []),
+                 *([f"tags: {json.dumps(meta['tags'], ensure_ascii=False)}"] if meta.get("tags") else []),
                  *(["stand_in: true"] if meta["stand_in"] else []), "---", "", f"# {title}", ""]
         if meta["stand_in"] and meta["video"]:
             lines += ["> **Stand-in entry.** Any translation here is made up, not from Sign-Speak.", ""]
@@ -519,7 +549,7 @@ class Journal:
                 if meta["video"]:
                     notes.append("This entry has a signed video, which is not included here.")
                 found.append({"id": folder.name, "title": meta["title"] or "Untitled entry", "date": entry_date(meta),
-                              "text": words.strip() or "(Nothing written yet.)", "notes": notes})
+                              "tags": meta.get("tags", []), "text": words.strip() or "(Nothing written yet.)", "notes": notes})
         return found
 
     def export(self, ids, kind):
@@ -559,7 +589,7 @@ class Journal:
     def text_file(texts):
         parts = []
         for e in texts:
-            head = [e["title"], e["date"][:16].replace("T", " "), *(f"[{note}]" for note in e["notes"])]
+            head = [e["title"], e["date"][:16].replace("T", " "), *(["Tags: " + ", ".join(e["tags"])] if e["tags"] else []), *(f"[{note}]" for note in e["notes"])]
             parts.append("\n".join(head) + "\n\n" + e["text"] + "\n")
         return ("\n" + "-" * 60 + "\n\n").join(parts)
 
@@ -1070,7 +1100,7 @@ class Handler(BaseHTTPRequestHandler):
         if match := re.fullmatch(r"/api/entries/([^/]+)/video", path):
             self.reply(journal.add_video(match[1], self.rfile, self.length(MAX_VIDEO)))
             return
-        match = re.fullmatch(r"/api/entries/([^/]+)/(save|translate|delete|restore|date)", path)
+        match = re.fullmatch(r"/api/entries/([^/]+)/(save|translate|delete|restore|date|tags)", path)
         if not match:
             raise Problem(404, "Not found.")
         entry_id, action = match.groups()
@@ -1091,6 +1121,9 @@ class Handler(BaseHTTPRequestHandler):
             if not journal.stand_in and body.get("consent") is not True:
                 raise Problem(400, "Nothing was sent: the page did not confirm that you agree. Reload the page.")
             journal.translate(entry_id, body.get("model"), body.get("check") is True, body.get("seen", 0))
+        elif action == "tags":
+            self.reply(journal.tag(entry_id, body.get("add"), body.get("remove")))
+            return
         elif action == "date":
             self.reply(journal.set_date(entry_id, body.get("date")))
             return
