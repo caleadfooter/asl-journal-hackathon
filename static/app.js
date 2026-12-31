@@ -1,6 +1,6 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const BUILD = 7; // must match server.py
+const BUILD = 8; // must match server.py
 const drafts = new Map(); // entry id -> words not saved yet: { title, text, base, parents }
 const polling = new Set();
 const arrived = new Set(); // entries whose translation finished while this page was open
@@ -17,6 +17,8 @@ let base = null; // the model whose draft the text box started from
 let asking = ""; // the result whose "replace my journal entry?" question is open
 let config = { models: [], max_video: 0 };
 let current = null; // the entry on screen; replies for any other entry never touch the screen
+let shownVideo = ""; // the video file the entry page is laid out for
+let sending = false; // a new video is on its way to the server
 let camera = null, recorder = null, pending = null, clock = null, session = 0;
 
 async function api(path, options) {
@@ -140,6 +142,7 @@ function resetStage() {
 }
 
 function showPending(blob) {
+  if (sending) return;
   stopCamera();
   clearPending();
   if (!blob.size) { stageState("empty"); return say("That video is empty.", "rose"); }
@@ -187,31 +190,49 @@ async function startRecording() {
   $("btn-stop").focus();
 }
 
+// Saves the reviewed video as a new entry, or into the open entry when it was recorded there.
 async function keepVideo() {
-  $("btn-keep").disabled = true;
+  if (sending || !pending) return;
+  const id = $("entry-view").hidden ? null : current.id;
+  const controls = [...$("recorder").querySelectorAll("button"), $("btn-add-cancel")];
+  sending = true;
+  controls.forEach((b) => { b.disabled = true; });
   say("Saving the video on this computer…");
+  const upload = () => api(id ? `/api/entries/${id}/video` : "/api/entries", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: pending });
   try {
-    const entry = await api("/api/entries", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: pending });
+    const entry = id ? await take(id, upload) : await upload();
+    sending = false;
     resetStage();
-    show(entry);
-    say("Video saved.");
+    if (id) {
+      update(entry);
+      refreshList().catch(() => {});
+      $("video-card").scrollIntoView({ block: "nearest" });
+      $("video").focus({ preventScroll: true });
+      say("Video added. Nothing was sent to Sign-Speak.");
+    } else {
+      show(entry);
+      say("Video saved.");
+    }
   } catch (error) {
-    say(error.message, "rose");
+    say(`${error.message} Your video is still here to try again.`, "rose");
   } finally {
-    $("btn-keep").disabled = false;
+    sending = false;
+    controls.forEach((b) => { b.disabled = false; });
   }
 }
 
 function okToLeave() {
+  if (sending) { say("Wait until the video is saved.", "rose"); return false; }
   if (recording()) { say("Stop the recording first.", "rose"); return false; }
   if (pending) { say("Use or discard this video first.", "rose"); return false; }
   return true;
 }
 function view(name) {
+  if (name === "new-view") $("new-view").insertBefore($("recorder"), $("write-row"));
   for (const id of ["new-view", "entry-view", "trash-view"]) $(id).hidden = id !== name;
 }
 function newEntry() {
-  if (!$("new-view").hidden && !okToLeave()) return;
+  if (!okToLeave()) return;
   leave();
   $("video").pause();
   resetStage();
@@ -258,7 +279,7 @@ function update(entry, refill = false) {
 }
 
 async function openEntry(id) {
-  if (!$("new-view").hidden && !okToLeave()) return;
+  if (!okToLeave()) return;
   const mine = ++openEntry.count;
   try {
     const entry = await take(id, () => api("/api/entries/" + id));
@@ -277,19 +298,47 @@ function show(entry) {
   current = entry;
   view("entry-view");
   if (changed) {
-    $("video-problem").hidden = true;
-    $("video-card").hidden = !entry.video;
-    $("columns").classList.toggle("solo", !entry.video);
-    $("step-3").hidden = !entry.video;
-    $("text").placeholder = entry.video ? "Write your journal entry, or translate your video and the English appears here." : "Write your journal entry.";
-    if (entry.video) $("video").src = "/video/" + entry.id;
-    else { $("video").removeAttribute("src"); $("video").load(); }
-    setSpeed(1);
+    layOutVideo();
     $("main").focus();
   }
   render(changed || moved);
   refreshList().catch(() => {});
   if (entry.job && entry.job.state === "running") poll(entry.id);
+}
+
+// An entry with a video shows it and the translation; one without offers to add a video.
+function layOutVideo() {
+  const e = current;
+  shownVideo = e.video || "";
+  $("video-problem").hidden = true;
+  $("video-card").hidden = !e.video;
+  $("add-video").hidden = Boolean(e.video);
+  $("step-3").hidden = !e.video;
+  $("video-added").hidden = !e.video_added;
+  if (e.video_added) $("video-added").textContent = `Added ${when(e.video_added)}`;
+  $("text").placeholder = e.video ? "Write your journal entry, or translate your video and the English appears here." : "Write your journal entry.";
+  if (e.video) $("video").src = "/video/" + e.id;
+  else { $("video").removeAttribute("src"); $("video").load(); }
+  setSpeed(1);
+  openRecorder(false);
+}
+
+function openRecorder(open) {
+  $("btn-add-video").hidden = $("add-about").hidden = open;
+  $("add-slot").hidden = !open;
+  $("columns").classList.toggle("solo", !current.video && !open);
+  if (!open) return;
+  $("add-slot").insertBefore($("recorder"), $("btn-add-cancel"));
+  stageState("empty");
+  $("add-video").scrollIntoView({ block: "nearest" });
+  $("btn-camera").focus({ preventScroll: true });
+}
+function cancelAddVideo() {
+  if (!okToLeave()) return;
+  resetStage();
+  openRecorder(false);
+  say("");
+  $("btn-add-video").focus();
 }
 
 function render(refill) {
@@ -345,6 +394,8 @@ function render(refill) {
 // Everything that changes when words are typed or saved. Leaves the rest of the page, and the focus, alone.
 function renderWords() {
   $("markdown").textContent = current.markdown;
+  // Another window may have added the video. Leave a recording under way alone.
+  if ((current.video || "") !== shownVideo && !pending && !recording() && !sending) layOutVideo();
   renderSaveState();
   renderProblem();
   renderDraftNote();
@@ -412,7 +463,8 @@ function renderChanges() {
 }
 
 const words = (text) => text.trim().split(/\s+/).join(" ");
-const machineDraft = () => $("text").value.trim() && [...current.machine].sort((a, b) => (b.requested === base) - (a.requested === base)).find((m) => words(m.text) === words($("text").value));
+// Words written by hand (no base) are never called a draft, even if a translation says the same.
+const machineDraft = () => base && $("text").value.trim() && [...current.machine].sort((a, b) => (b.requested === base) - (a.requested === base)).find((m) => words(m.text) === words($("text").value));
 
 function renderDraftNote() {
   const draft = machineDraft();
@@ -444,7 +496,7 @@ function renderProgress(running, unfinished) {
   } else if (state === "done") {
     setText("progress-text", "✓ Translation finished");
     setText("progress-note", machineDraft() ? "The English is in My journal entry. Check it against your video."
-      : "Your journal entry was kept as it is. The new translation is below, with its own Edit this translation button.");
+      : "Your journal entry was kept as it is. The new translation is below. To add it to your journal entry, press Edit this translation.");
   } else if (state === "failed") {
     setText("progress-text", "✕ The translation did not finish");
     setText("progress-note", `${job.error} Your video is safe. ` + (unfinished
@@ -706,6 +758,7 @@ const titleOf = (e) => `“${e.title || "Untitled entry"}”`;
 const dataFolder = () => (config.stand_in ? "data/stand-in" : "data");
 
 function askDelete() {
+  if (!okToLeave()) return;
   const e = current;
   $("delete-title").textContent = `Delete ${titleOf(e)} from ${when(e.created)}?`;
   $("delete-what").textContent = "This removes " + (e.video ? "the video" + (e.machine.length ? `, ${e.stand_in ? "the stand-in translation" : "Sign-Speak's translation"}` : "") + " and " : "")
@@ -727,6 +780,7 @@ function cancelDelete() {
 }
 
 async function deleteEntry(atSignSpeak) {
+  if (!okToLeave()) return;
   const e = current;
   const buttons = ["btn-delete-both", "btn-delete-here", "btn-delete-cancel"];
   buttons.forEach((b) => { $(b).disabled = true; });
@@ -756,7 +810,7 @@ async function deleteEntry(atSignSpeak) {
 }
 
 async function undoDelete(id) {
-  if (!$("new-view").hidden && !okToLeave()) return;
+  if (!okToLeave()) return;
   try {
     const entry = await post(`/api/entries/${id}/restore`, {});
     back(id);
@@ -776,7 +830,7 @@ function back(id) {
 
 /* ---------- Deleted entries: what is in the trash folder ---------- */
 async function openTrash() {
-  if (!$("new-view").hidden && !okToLeave()) return;
+  if (!okToLeave()) return;
   leave();
   $("video").pause();
   resetStage();
@@ -947,6 +1001,8 @@ $("btn-empty").onclick = askEmpty;
 $("trash-days").onchange = () => changeTrash("/api/trash/days", { days: Number($("trash-days").value), confirmed: [] });
 $("trash-box").onkeydown = (e) => { if (e.key === "Escape") cancelTrashBox(); };
 $("btn-write").onclick = writeEntry;
+$("btn-add-video").onclick = () => openRecorder(true);
+$("btn-add-cancel").onclick = cancelAddVideo;
 $("search").oninput = renderList;
 $("btn-clear-search").onclick = () => { $("search").value = ""; renderList(); $("search").focus(); };
 $("btn-use-both").onclick = () => resolveConflict("both");
@@ -970,7 +1026,7 @@ window.addEventListener("focus", async () => { // another window may have saved 
   refreshList().catch(() => {});
   if (!id || drafts.has(id)) return;
   const entry = await take(id, () => api("/api/entries/" + id)).catch(() => null);
-  if (entry && current && current.id === id && savedElsewhere(entry)) update(entry);
+  if (entry && current && current.id === id && (savedElsewhere(entry) || entry.video !== current.video)) update(entry);
 });
 
 (async () => {

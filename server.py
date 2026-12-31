@@ -5,6 +5,7 @@
 """
 import argparse
 import difflib
+import filecmp
 import hashlib
 import json
 import os
@@ -29,7 +30,7 @@ STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
           "/style.css": ("style.css", "text/css")}
 ENTRY_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}")
 REV = re.compile(r"[\w-]{8,64}")
-BUILD = 7  # raise together with BUILD in static/app.js when the two must match
+BUILD = 8  # raise together with BUILD in static/app.js when the two must match
 TRASH_DAYS = (0, 7, 30, 90)  # 0: never removed by itself
 MAX_VIDEO = 500 * 1024 * 1024
 MAX_JSON = 1024 * 1024
@@ -153,18 +154,8 @@ class Journal:
         folder = self.entries / entry_id
         folder.mkdir()
         try:
-            part, left, kind = folder / "upload.part", length, None
-            with part.open("xb") as out:
-                while left:
-                    chunk = stream.read(min(left, 1 << 18))
-                    if not chunk:
-                        raise Problem(400, "The video did not arrive completely. Try again.")
-                    if kind is None:
-                        kind = sniff(chunk)
-                        if not kind:
-                            raise Problem(415, "This file is not an MP4, MOV or WebM video.")
-                    out.write(chunk)
-                    left -= len(chunk)
+            part = folder / "upload.part"
+            kind = self.receive(stream, length, part)
             name = "original" + kind
             signspeak.replace(part, folder / name)
             with self.lock:
@@ -176,6 +167,53 @@ class Journal:
             shutil.rmtree(folder, ignore_errors=True)
             raise
         return entry_id
+
+    @staticmethod
+    def receive(stream, left, part):
+        """Writes an uploaded video to a new file and returns its type."""
+        kind = None
+        with part.open("xb") as out:
+            while left:
+                chunk = stream.read(min(left, 1 << 18))
+                if not chunk:
+                    raise Problem(400, "The video did not arrive completely. Try again.")
+                if kind is None:
+                    kind = sniff(chunk)
+                    if not kind:
+                        raise Problem(415, "This file is not an MP4, MOV or WebM video.")
+                out.write(chunk)
+                left -= len(chunk)
+        return kind
+
+    def add_video(self, entry_id, stream, length):
+        """Gives a written entry its video. Never replaces one, and never touches the title, text or date."""
+        folder = self.folder(entry_id)
+        taken = Problem(409, "This entry already has a video. Nothing was replaced.")
+
+        def existing():
+            name = read_json(folder / "meta.json")["video"]
+            return folder / name if name else None
+        old = existing()
+        if old and old.stat().st_size != length:
+            raise taken
+        part = folder / f"upload-{secrets.token_hex(4)}.part"
+        try:
+            kind = self.receive(stream, length, part)
+            with self.lock:
+                self.folder(entry_id)  # it may have been deleted meanwhile
+                old = existing()
+                if old:  # the same video again: an earlier answer was lost
+                    if not filecmp.cmp(old, part, shallow=False):
+                        raise taken
+                else:
+                    signspeak.replace(part, folder / ("original" + kind))
+                    write_json(folder / "meta.json", {
+                        **read_json(folder / "meta.json"), "video": "original" + kind,
+                        "video_added": datetime.now().astimezone().isoformat(timespec="seconds")})
+                self.write_markdown(folder)
+                return self.view(entry_id)
+        finally:
+            part.unlink(missing_ok=True)
 
     def create_written(self):
         """An entry with no video. One left blank in the last hour is used again, not duplicated."""
@@ -363,13 +401,14 @@ class Journal:
                  *(["stand_in: true"] if meta["stand_in"] else []), "---", "", f"# {title}", ""]
         if meta["stand_in"] and meta["video"]:
             lines += ["> **Stand-in entry.** Any translation here is made up, not from Sign-Speak.", ""]
-        lines += [f"[Original signed video]({meta['video']})" if meta["video"]
+        lines += [f"[Original signed video]({meta['video']})" + (f", added {meta['video_added']}" if meta.get("video_added") else "") if meta["video"]
                   else "_Written in English. This entry has no video._", ""]
         machine = self.machine(folder)
         if text.exists():
             words = text.read_text(encoding="utf-8")
             base = self.base(meta, folder)
-            draft = next((m for m in sorted(machine, key=lambda m: m["requested"] != base)
+            # Words written by hand are never called a draft, even if a translation says the same.
+            draft = None if meta.get("base", "not recorded") is None else next((m for m in sorted(machine, key=lambda m: m["requested"] != base)
                           if m["text"].strip() and m["text"].split() == words.split()), None)
             changes = self.changes(meta, folder)
             lines += [f"## Journal entry ({'stand-in' if meta['stand_in'] else 'Sign-Speak'} draft, not edited)\n\nSaved exactly as `{draft['model']}` wrote it. "
@@ -818,6 +857,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/written-entries":
             self.body()
             self.reply(journal.view(journal.create_written()), 201)
+            return
+        if match := re.fullmatch(r"/api/entries/([^/]+)/video", path):
+            self.reply(journal.add_video(match[1], self.rfile, self.length(MAX_VIDEO)))
             return
         match = re.fullmatch(r"/api/entries/([^/]+)/(save|translate|delete|restore)", path)
         if not match:

@@ -39,6 +39,7 @@
       <section id="new-view" class="card" aria-labelledby="new-title">
         <h1 id="new-title">New entry</h1>
         <p>Sign to your webcam, or upload a video you already have. It is saved on this computer. Nothing is sent to Sign-Speak until you press Translate.</p>
+        <div id="recorder">
         <div id="stage" class="stage">
           <video id="camera" muted playsinline hidden aria-label="Camera preview, mirrored"></video>
           <video id="preview" controls playsinline hidden aria-label="Your new video"></video>
@@ -57,7 +58,8 @@
           <input type="file" id="file" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm" hidden>
         </div>
         <p class="muted small">Webcam recordings have no sound. An uploaded video keeps its sound, and Translate sends it too.</p>
-        <div class="row write-row">
+        </div>
+        <div id="write-row" class="row write-row">
           <span>No video this time?</span>
           <button type="button" id="btn-write" class="btn btn-ghost">Write an entry</button>
         </div>
@@ -93,6 +95,7 @@
           <div id="video-card" class="card">
             <h2>1. Original video</h2>
             <video id="video" controls playsinline aria-label="Original signed video"></video>
+            <p id="video-added" class="muted small" hidden></p>
             <p id="video-problem" class="muted small" hidden>This browser cannot play this video. The original is still saved and can still be translated.</p>
             <div class="row" role="group" aria-label="Playback speed">
               <span class="muted small">Speed</span>
@@ -171,6 +174,16 @@
             </section>
             <details><summary>Show the Markdown file</summary><pre id="markdown" tabindex="0"></pre></details>
           </div>
+
+          <section id="add-video" class="card" aria-labelledby="add-title" hidden>
+            <h2 id="add-title">Add a video</h2>
+            <p id="add-about">This entry has no video. You can record or upload one. Your date, title and text stay as they are.</p>
+            <button type="button" id="btn-add-video" class="btn btn-secondary">Add a video</button>
+            <div id="add-slot" hidden>
+              <p class="small">The video is saved on this computer. Nothing is sent to Sign-Speak until you press Translate. You can keep writing meanwhile.</p>
+              <button type="button" id="btn-add-cancel" class="btn btn-ghost">Cancel</button>
+            </div>
+          </section>
         </div>
       </section>
     </main>

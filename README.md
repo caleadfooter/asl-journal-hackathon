@@ -36,7 +36,7 @@ Press **Record with webcam**, sign, stop, review, then **Use this video**. Read 
 
 Sign-Speak's translation never changes. **Edit this translation** puts it in **My journal entry**, and asks first if other words are there. Once saved, **What you changed** shows removed words struck through and added words underlined. The same record is in `entry.md` and in `changes.diff`, compared with the translation your journal entry started from. Spacing changes are not counted. **Upload a video** takes an MP4, MOV or WebM file instead.
 
-**Write an entry** starts an entry with a title and text only. It has no video or translation, and it never contacts Sign-Speak.
+**Write an entry** starts an entry with a title and text only. It has no video or translation, and nothing is sent to Sign-Speak. Later you can press **Add a video** in it to record or upload one. The date, title and text stay as they are, and you can then translate the video as usual. A video cannot be replaced once it is added.
 
 **Search** looks through titles, journal text, Sign-Speak's translations and dates, on your computer only. An entry matches when it has every word you type.
 

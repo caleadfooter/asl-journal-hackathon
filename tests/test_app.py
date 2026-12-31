@@ -567,6 +567,72 @@ class ServerTests(Base):
         self.assertEqual(self.ask("GET", "/api/trash")[1]["entries"], [])
         self.assertEqual(self.api.log, [])
 
+    def written(self, text="I wrote this.", title="Rain"):
+        entry_id = self.ask("POST", "/api/written-entries", {})[1]["id"]
+        return self.ask("POST", f"/api/entries/{entry_id}/save", {"title": title, "text": text, "base": None})[1]
+
+    def test_add_a_video_to_a_written_entry(self):
+        before = self.written()
+        url, folder = f"/api/entries/{before['id']}", self.journal.entries / before["id"]
+        for bad, status in ((b"not a video at all", 415), (b"", 400)):
+            self.assertEqual(self.ask("POST", url + "/video", bad)[0].status, status)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["entry.md", "meta.json", "transcript.txt"])
+        res, entry = self.ask("POST", url + "/video", MP4)
+        self.assertEqual((res.status, entry["video"], (folder / "original.mp4").read_bytes()), (200, "original.mp4", MP4))
+        for same in ("id", "title", "created", "edited", "transcript", "rev"):
+            self.assertEqual(entry[same], before[same], same)
+        self.assertIn("[Original signed video](original.mp4), added ", entry["markdown"])
+        self.assertNotIn("no video", entry["markdown"])
+        self.assertEqual(self.api.log, [])  # nothing is sent by adding
+        self.assertEqual(self.ask("POST", url + "/video", MP4)[0].status, 200)  # a lost answer, asked again
+        for other in (WEBM, FTYP + box(b"mdat", b"Z" * 5000)):  # another size, then the same size
+            self.assertEqual(self.ask("POST", url + "/video", other)[0].status, 409)
+        self.assertEqual((folder / "original.mp4").read_bytes(), MP4)
+        self.assertFalse(list(folder.glob("*.part")))
+        self.assertEqual(self.ask("POST", f"/api/entries/{self.new()}/video", WEBM)[0].status, 409)  # began with a video
+        self.translate(before["id"])
+        entry = self.finish(before["id"])
+        self.assertEqual((entry["transcript"], entry["base"], entry["changes"]), ("I wrote this.", None, None))
+        self.assertIn("## My journal entry\n\nI wrote this.", entry["markdown"])
+        self.ask("POST", url + "/delete", {})
+        self.assertEqual(self.ask("GET", "/api/trash")[1]["entries"][0]["video"], "original.mp4")
+        self.assertEqual(self.ask("POST", url + "/video", MP4)[0].status, 404)
+        self.assertEqual(self.ask("POST", url + "/restore", {})[1]["video"], "original.mp4")
+
+    def test_words_written_by_hand_are_not_called_a_draft(self):
+        entry_id = self.written("video A")["id"]  # the very words the translation will have
+        self.ask("POST", f"/api/entries/{entry_id}/video", MP4)
+        self.translate(entry_id)
+        entry = self.finish(entry_id)
+        self.assertEqual(entry["machine"][0]["text"], "video A")
+        self.assertIn("## My journal entry", entry["markdown"])
+        self.assertNotIn("not edited", entry["markdown"])
+
+    def test_adding_a_video_stops_cleanly_and_keeps_newer_words(self):
+        entry_id = self.written()["id"]
+        url, folder = f"/api/entries/{entry_id}", self.journal.entries / entry_id
+        journal, words = self.journal, MP4
+
+        class Slow:  # words are saved while the video is arriving
+            def read(self, size):
+                entry = journal.view(entry_id)
+                journal.save(entry_id, "New title", "newer words", [entry["rev"]], uuid.uuid4().hex, base=None)
+                return words[:size]
+        entry = journal.add_video(entry_id, Slow(), len(MP4))
+        self.assertEqual((entry["title"], entry["transcript"], entry["video"]), ("New title", "newer words", "original.mp4"))
+        other = self.written()["id"]
+
+        class Cut:
+            def read(self, size):
+                return b""
+        with self.assertRaises(server.Problem):
+            journal.add_video(other, Cut(), 100)
+        with mock.patch.object(server, "write_json", side_effect=PermissionError):  # stopped before it was recorded
+            self.assertEqual(self.ask("POST", f"/api/entries/{other}/video", MP4)[0].status, 500)
+        self.assertIsNone(self.ask("GET", f"/api/entries/{other}")[1]["video"])
+        self.assertEqual(self.ask("POST", f"/api/entries/{other}/video", MP4)[1]["video"], "original.mp4")
+        self.assertEqual(self.ask("POST", url + "/video", MP4, Origin="http://evil.example")[0].status, 403)
+
     def test_trash_list_is_empty_without_a_folder_and_needs_our_host(self):
         self.assertEqual(self.ask("GET", "/api/trash")[1]["entries"], [])
         self.assertEqual(self.ask("POST", "/api/trash/sweep", {})[1]["entries"], [])

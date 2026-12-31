@@ -146,4 +146,7 @@ ins { color: #6ee7b7; text-decoration: underline 2px; text-underline-offset: 3px
 #trash-box, #trash-result { margin: 12px 0; scroll-margin: 40px; }
 #trash-box h2 { margin: 0 0 6px; }
 #trash-box p, #trash-result p { margin: 0 0 6px; }
+
+#video-added { margin-bottom: 0; }
+#add-video { scroll-margin: 12px; }
 .wrap { max-width: 1400px; margin: 0 auto; padding: 16px 18px; }
