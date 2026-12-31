@@ -1,0 +1,428 @@
+"""ASL Journal local server. Standard library only.
+
+    python server.py              live: uses SIGN_SPEAK_API_KEY
+    python server.py --stand-in   practice mode: made-up replies, no key, no network
+"""
+import argparse
+import json
+import re
+import secrets
+import shutil
+import sys
+import threading
+import time
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import signspeak
+from signspeak import ApiError, MODELS, read_json, write_json
+
+ROOT = Path(__file__).resolve().parent
+STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+          "/style.css": ("style.css", "text/css")}
+ENTRY_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}")
+MAX_VIDEO = 500 * 1024 * 1024
+MAX_JSON = 1024 * 1024
+STAND_IN_NOTE = "STAND-IN TEXT. This did not come from Sign-Speak."
+
+
+def sniff(head):
+    """File type from the bytes, not from the name or the browser's claim."""
+    if head[:4] == b"\x1aE\xdf\xa3" and b"webm" in head[:128]:
+        return ".webm"
+    if head[4:8] == b"ftyp":
+        brand = head[8:12]
+        if brand == b"qt  ":
+            return ".mov"
+        if brand[:3] not in (b"M4A", b"M4B", b"hei", b"hev", b"mif", b"msf", b"avi"):
+            return ".mp4"
+    if head[4:8] in (b"moov", b"mdat", b"wide"):
+        return ".mov"
+    return None
+
+
+class StandInClient:
+    """Made-up replies for building and testing. Has no key and opens no connection."""
+
+    def __init__(self, delay=0.7):
+        self.delay = delay
+
+    def translate(self, video, model, state_path, raw_path, progress=lambda step: None, **_):
+        if raw_path.exists():
+            return read_json(raw_path)
+        for step in ("uploading", "checking", "translating"):
+            progress(step)
+            time.sleep(self.delay)
+        parts = [STAND_IN_NOTE, "A real translation of your signing would appear here.",
+                 "You can edit this copy and save it."]
+        result = {"stand_in": True, "object": "stand_in", "status": "completed",
+                  "model": model + " (stand-in)", "completed_at": int(time.time()),
+                  "text": " ".join(parts),
+                  "segments": [{"start": i, "end": i + 1, "text": t} for i, t in enumerate(parts)]}
+        raw_path.parent.mkdir(parents=True, exist_ok=True)
+        with signspeak.FILES, raw_path.open("x", encoding="utf-8") as out:
+            json.dump(result, out, indent=2)
+        return result
+
+    def delete_upload(self, state_path):
+        pass
+
+
+class Problem(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+class Journal:
+    """Each entry is one folder. Every method takes an explicit entry id."""
+
+    def __init__(self, data, client_factory, stand_in=False):
+        self.entries = Path(data) / "entries"
+        self.entries.mkdir(parents=True, exist_ok=True)
+        self.client_factory = client_factory
+        self.stand_in = stand_in
+        self.jobs = {}
+        self.lock = threading.RLock()
+
+    def folder(self, entry_id):
+        if not ENTRY_ID.fullmatch(entry_id):
+            raise Problem(404, "No such entry.")
+        folder = self.entries / entry_id
+        if not (folder / "meta.json").is_file():
+            raise Problem(404, "No such entry.")
+        return folder
+
+    def create(self, stream, length):
+        """Saves the original first, before anything can be sent anywhere."""
+        now = datetime.now().astimezone()
+        entry_id = now.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(4)
+        folder = self.entries / entry_id
+        folder.mkdir()
+        try:
+            part, left, kind = folder / "upload.part", length, None
+            with part.open("xb") as out:
+                while left:
+                    chunk = stream.read(min(left, 1 << 18))
+                    if not chunk:
+                        raise Problem(400, "The video did not arrive completely. Try again.")
+                    if kind is None:
+                        kind = sniff(chunk)
+                        if not kind:
+                            raise Problem(415, "This file is not an MP4, MOV or WebM video.")
+                    out.write(chunk)
+                    left -= len(chunk)
+            name = "original" + kind
+            signspeak.replace(part, folder / name)
+            with self.lock:
+                write_json(folder / "meta.json", {
+                    "id": entry_id, "title": "", "created": now.isoformat(timespec="seconds"),
+                    "video": name, "stand_in": self.stand_in})
+                self.write_markdown(folder)
+        except BaseException:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+        return entry_id
+
+    @staticmethod
+    def machine(folder):
+        found = []
+        for model in MODELS:
+            path = folder / "machine" / f"{model}.json"
+            raw = read_json(path)
+            if raw:
+                stamp = raw.get("completed_at")
+                found.append({
+                    "requested": model, "model": raw.get("model") or model, "text": raw.get("text") or "",
+                    "stand_in": bool(raw.get("stand_in")), "file": f"machine/{path.name}",
+                    "completed": datetime.fromtimestamp(stamp).astimezone().isoformat() if stamp else None,
+                    "segments": [{k: s.get(k) for k in ("start", "end", "text")}
+                                 for s in raw.get("segments") or []]})
+        return found
+
+    def view(self, entry_id):
+        with self.lock:
+            folder = self.folder(entry_id)
+            meta = read_json(folder / "meta.json")
+            text = folder / "transcript.txt"
+            state = read_json(folder / "api-state.json", {})
+            return {**meta, "machine": self.machine(folder), "job": self.jobs.get(entry_id),
+                    "uploaded": bool(state.get("file_id")),
+                    "transcript": text.read_text(encoding="utf-8") if text.exists() else None,
+                    "markdown": (folder / "entry.md").read_text(encoding="utf-8")}
+
+    def list(self):
+        with self.lock:
+            result = []
+            for folder in sorted(self.entries.iterdir(), reverse=True):
+                if ENTRY_ID.fullmatch(folder.name) and (folder / "meta.json").is_file():
+                    meta = read_json(folder / "meta.json")
+                    result.append({**meta, "saved": (folder / "transcript.txt").exists(),
+                                   "translated": any((folder / "machine").glob("*.json"))})
+            return result
+
+    def save(self, entry_id, title, text):
+        with self.lock:
+            folder = self.folder(entry_id)
+            meta = read_json(folder / "meta.json")
+            meta["title"] = " ".join(title.split())[:200]
+            meta["edited"] = datetime.now().astimezone().isoformat(timespec="seconds")
+            tmp = folder / "transcript.tmp"
+            tmp.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
+            signspeak.replace(tmp, folder / "transcript.txt")
+            write_json(folder / "meta.json", meta)
+            self.write_markdown(folder)
+
+    def write_markdown(self, folder):
+        meta = read_json(folder / "meta.json")
+        text = folder / "transcript.txt"
+        title = meta["title"] or "Untitled entry"
+        lines = ["---", f"title: {json.dumps(title, ensure_ascii=False)}", f"created: {meta['created']}",
+                 *([f"edited: {meta['edited']}"] if meta.get("edited") else []),
+                 *(["stand_in: true"] if meta["stand_in"] else []), "---", "", f"# {title}", ""]
+        if meta["stand_in"]:
+            lines += ["> **Stand-in entry.** Any machine transcript here is made up, not from Sign-Speak.", ""]
+        lines += [f"[Original signed video]({meta['video']})", "", "## My transcript", ""]
+        if text.exists():
+            lines += [text.read_text(encoding="utf-8"), "", "[Transcript file](transcript.txt)", ""]
+        else:
+            lines += ["_Not written yet._", ""]
+        for item in self.machine(folder):
+            source = "STAND-IN, not from Sign-Speak" if item["stand_in"] else "Sign-Speak API"
+            lines += ["## Machine transcript (unedited)", "",
+                      f"Machine-made by `{item['model']}`, {source}, {item['completed']}. It may be wrong.", "",
+                      *["> " + line for line in item["text"].splitlines()], "",
+                      f"[Untouched reply]({item['file']})", ""]
+        tmp = folder / "entry.tmp"
+        tmp.write_bytes("\n".join(lines).encode("utf-8"))
+        signspeak.replace(tmp, folder / "entry.md")
+
+    def translate(self, entry_id, model):
+        if model not in MODELS:
+            raise Problem(400, "Unknown model.")
+        with self.lock:
+            folder = self.folder(entry_id)
+            meta = read_json(folder / "meta.json")
+            if (self.jobs.get(entry_id) or {}).get("state") == "running":
+                raise Problem(409, "A translation is already running for this entry.")
+            self.jobs[entry_id] = {"state": "running", "model": model, "step": "starting"}
+            meta["consent"] = datetime.now().astimezone().isoformat(timespec="seconds")
+            write_json(folder / "meta.json", meta)
+        threading.Thread(target=self._work, args=(entry_id, folder, meta["video"], model),
+                         daemon=True).start()
+
+    def _work(self, entry_id, folder, video, model):
+        def progress(step):
+            with self.lock:
+                self.jobs[entry_id] = {"state": "running", "model": model, "step": step}
+        try:
+            self.client_factory().translate(folder / video, model, folder / "api-state.json",
+                                            folder / "machine" / f"{model}.json", progress)
+            with self.lock:
+                self.write_markdown(folder)
+                self.jobs[entry_id] = {"state": "done", "model": model}
+        except Exception as error:  # the message is always one of our own
+            message = str(error) if isinstance(error, ApiError) else \
+                f"The translation could not be finished ({type(error).__name__})."
+            with self.lock:
+                self.jobs[entry_id] = {"state": "failed", "model": model, "error": message}
+
+    def delete_upload(self, entry_id):
+        folder = self.folder(entry_id)
+        with self.lock:
+            if (self.jobs.get(entry_id) or {}).get("state") == "running":
+                raise Problem(409, "Wait for the translation to finish first.")
+            self.jobs[entry_id] = {"state": "running", "model": "", "step": "deleting"}
+        try:
+            self.client_factory().delete_upload(folder / "api-state.json")
+        finally:
+            with self.lock:
+                self.jobs.pop(entry_id, None)
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "ASLJournal"
+    sys_version = ""
+
+    def log_message(self, *args):
+        pass  # nothing about entries is logged
+
+    def end_headers(self):
+        self.send_header("Content-Security-Policy",
+                         "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                         "media-src 'self' blob:; img-src 'self' data:; frame-ancestors 'self'; "
+                         "base-uri 'none'; form-action 'none'")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def reply(self, value, status=200):
+        self.send_bytes(json.dumps(value).encode(), "application/json", status)
+
+    def send_bytes(self, body, kind, status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", kind + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def guard(self, needs_origin):
+        port = self.server.server_address[1]
+        hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        host, origin = self.headers.get("Host"), self.headers.get("Origin")
+        if host not in hosts:
+            raise Problem(403, "Refused: wrong host.")
+        if (origin is None and needs_origin) or (origin is not None and origin != f"http://{host}"):
+            raise Problem(403, "Refused: wrong origin.")
+
+    def handle_safely(self, action, needs_origin):
+        try:
+            self.guard(needs_origin)
+            action(urlsplit(self.path).path)
+        except Problem as problem:
+            self.reply({"error": str(problem)}, problem.status)
+        except ApiError as error:
+            self.reply({"error": str(error)}, 502)
+        except (ConnectionError, TimeoutError):
+            pass
+        except Exception as error:
+            self.reply({"error": f"Something went wrong ({type(error).__name__})."}, 500)
+
+    def do_GET(self):
+        self.handle_safely(self.get, False)
+
+    def do_POST(self):
+        self.handle_safely(self.post, True)
+
+    def get(self, path):
+        journal = self.server.journal
+        if path in STATIC:
+            name, kind = STATIC[path]
+            self.send_bytes((ROOT / "static" / name).read_bytes(), kind)
+        elif path == "/api/config":
+            key = False
+            if not journal.stand_in:
+                try:
+                    key = bool(signspeak.load_key())
+                except ApiError:
+                    pass
+            self.reply({"stand_in": journal.stand_in, "key": key, "models": MODELS, "max_video": MAX_VIDEO})
+        elif path == "/api/entries":
+            self.reply(journal.list())
+        elif match := re.fullmatch(r"/api/entries/([^/]+)", path):
+            self.reply(journal.view(match[1]))
+        elif match := re.fullmatch(r"/video/([^/]+)", path):
+            folder = journal.folder(match[1])
+            self.send_video(folder / read_json(folder / "meta.json")["video"])
+        else:
+            raise Problem(404, "Not found.")
+
+    def send_video(self, path):
+        """Supports byte ranges; without them the browser cannot seek."""
+        size = path.stat().st_size
+        start, end, status = 0, size - 1, 200
+        match = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
+        if match and (match[1] or match[2]):
+            if match[1]:
+                start = int(match[1])
+                end = min(int(match[2] or end), end)
+            else:
+                start = max(size - int(match[2]), 0)
+            if start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            status = 206
+        self.send_response(status)
+        # Phone .mov files are usually H.264; browsers refuse them as video/quicktime.
+        self.send_header("Content-Type", "video/webm" if path.suffix == ".webm" else "video/mp4")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        with path.open("rb") as source:
+            source.seek(start)
+            left = end - start + 1
+            while left > 0 and (chunk := source.read(min(left, 1 << 18))):
+                self.wfile.write(chunk)
+                left -= len(chunk)
+
+    def length(self, limit):
+        value = self.headers.get("Content-Length", "")
+        if not value.isdigit() or int(value) == 0:
+            raise Problem(400, "Nothing was sent.")
+        if int(value) > limit:
+            raise Problem(413, "That is too large.")
+        return int(value)
+
+    def body(self):
+        try:
+            value = json.loads(self.rfile.read(self.length(MAX_JSON)))
+        except ValueError:
+            value = None
+        if not isinstance(value, dict):
+            raise Problem(400, "The request was not understood.")
+        return value
+
+    def post(self, path):
+        journal = self.server.journal
+        if path == "/api/entries":
+            self.reply(journal.view(journal.create(self.rfile, self.length(MAX_VIDEO))), 201)
+            return
+        match = re.fullmatch(r"/api/entries/([^/]+)/(save|translate|delete-upload)", path)
+        if not match:
+            raise Problem(404, "Not found.")
+        entry_id, action = match.groups()
+        body = self.body()
+        if action == "save":
+            if not isinstance(body.get("title"), str) or not isinstance(body.get("text"), str):
+                raise Problem(400, "The title or transcript is missing.")
+            journal.save(entry_id, body["title"], body["text"])
+        elif action == "translate":
+            if body.get("consent") is not True:
+                raise Problem(400, "Tick the consent box first. Nothing was sent.")
+            journal.translate(entry_id, body.get("model"))
+        else:
+            journal.delete_upload(entry_id)
+        self.reply(journal.view(entry_id))
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = False  # on Windows, reuse would let two servers share a port
+
+    def __init__(self, port, journal):
+        super().__init__(("127.0.0.1", port), Handler)
+        self.journal = journal
+
+
+def main():
+    parser = argparse.ArgumentParser(description="ASL Journal")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--stand-in", action="store_true",
+                        help="practice mode with made-up replies; no key and no network")
+    args = parser.parse_args()
+    if args.stand_in:
+        journal = Journal(ROOT / "data" / "stand-in", StandInClient, stand_in=True)
+    else:
+        journal = Journal(ROOT / "data", signspeak.Client)
+    try:
+        server = Server(args.port, journal)
+    except OSError:
+        sys.exit(f"Port {args.port} is in use. Try --port {args.port + 1}.")
+    print(f"ASL Journal ({'STAND-IN' if args.stand_in else 'live'}): http://127.0.0.1:{args.port}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>ASL Journal: replay demo</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:,">
+</head>
+<body>
+  <header class="topbar"><div class="brand"><span class="brand-title">ASL Journal</span><span class="badge">Replay demo</span></div></header>
+  <main class="wrap">
+    <p id="missing" class="banner amber">The sample has not been added yet.</p>
+    <div id="demo" hidden>
+      <p class="banner"><strong>This is a replay.</strong> It shows one real Sign-Speak API result from <span id="date"></span>. This page does not call the API or upload anything. To translate your own video, follow the install steps in the project README.</p>
+      <div class="columns">
+        <div class="card">
+          <h2>1. Original video <span class="badge">fictional entry</span></h2>
+          <video id="video" controls playsinline aria-label="Fictional journal entry in ASL"></video>
+          <h2>2. Machine transcript <span class="badge">machine-made</span></h2>
+          <p class="small muted">Sign-Speak API · <span id="model"></span> · May be wrong</p>
+          <button type="button" id="replay" class="btn btn-primary">Replay the translation</button>
+          <div id="machine" class="result" role="status" hidden></div>
+        </div>
+        <div class="card">
+          <h2>3. My transcript</h2>
+          <label for="text">Edit the translation. Nothing on this page is saved.</label>
+          <textarea id="text" rows="10" placeholder="Replay the translation first."></textarea>
+          <h2>The saved journal entry</h2>
+          <p class="small">The installed app writes a Markdown file like this, next to the original video and the untouched machine result.</p>
+          <pre id="markdown" tabindex="0"></pre>
+        </div>
+      </div>
+    </div>
+  </main>
+  <script src="result.js"></script>
+  <script src="demo.js"></script>
+</body>
+</html>

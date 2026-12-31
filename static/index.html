@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ASL Journal</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:,">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-title">ASL Journal</span>
+      <span id="mode" class="badge"></span>
+    </div>
+    <button type="button" id="btn-new" class="btn btn-primary">New entry</button>
+  </header>
+  <p id="stand-in-banner" class="banner amber" hidden><strong>Stand-in mode.</strong> Translations are made up. Nothing is sent to Sign-Speak.</p>
+  <p id="key-banner" class="banner amber" hidden><strong>No API key found.</strong> You can record and write. To translate, set <code>SIGN_SPEAK_API_KEY</code> and restart (see README).</p>
+  <p id="message" class="banner" role="status" hidden></p>
+
+  <div class="layout">
+    <nav class="card sidebar" aria-labelledby="entries-title">
+      <h2 id="entries-title">Entries</h2>
+      <ul id="entries"></ul>
+      <p id="no-entries" class="muted" hidden>No entries yet.</p>
+    </nav>
+
+    <main id="main" tabindex="-1">
+      <section id="new-view" class="card" aria-labelledby="new-title">
+        <h1 id="new-title">New entry</h1>
+        <p>Sign to your webcam, or upload a video you already have. It is saved on this computer. Nothing is sent to Sign-Speak until you press Translate.</p>
+        <div id="stage" class="stage">
+          <video id="camera" muted playsinline hidden aria-label="Camera preview, mirrored"></video>
+          <video id="preview" controls playsinline hidden aria-label="Your new video"></video>
+          <p id="stage-empty" class="muted">Your webcam appears here. You can also drop an MP4, MOV or WebM video.</p>
+          <div id="countdown" class="countdown" hidden></div>
+          <div id="rec-badge" class="rec-badge" hidden><span class="rec-dot"></span> Recording <span id="rec-time">0:00</span></div>
+        </div>
+        <div class="row">
+          <button type="button" id="btn-camera" class="btn btn-primary">Record with webcam</button>
+          <button type="button" id="btn-record" class="btn btn-primary" hidden>Start recording</button>
+          <button type="button" id="btn-stop" class="btn btn-danger" hidden>Stop recording</button>
+          <button type="button" id="btn-keep" class="btn btn-primary" hidden>Use this video</button>
+          <button type="button" id="btn-again" class="btn btn-secondary" hidden>Record again</button>
+          <button type="button" id="btn-discard" class="btn btn-ghost" hidden>Discard</button>
+          <button type="button" id="btn-import" class="btn btn-secondary">Upload a video</button>
+          <input type="file" id="file" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm" hidden>
+        </div>
+        <p class="muted small">Video only. Sound is never recorded.</p>
+      </section>
+
+      <section id="entry-view" aria-labelledby="entry-heading" hidden>
+        <h1 id="entry-heading" class="sr-only">Journal entry</h1>
+        <p id="entry-stand-in" class="banner amber" hidden><strong>Stand-in entry.</strong> The machine transcript below is made up, not from Sign-Speak.</p>
+        <div class="columns">
+          <div class="card">
+            <h2>1. Original video</h2>
+            <video id="video" controls playsinline aria-label="Original signed video"></video>
+            <p id="video-problem" class="muted small" hidden>This browser cannot play this video. The original is still saved and can still be translated.</p>
+            <div class="row" role="group" aria-label="Playback speed">
+              <span class="muted small">Speed</span>
+              <button type="button" class="btn btn-ghost speed" data-speed="0.5" aria-pressed="false">0.5×</button>
+              <button type="button" class="btn btn-ghost speed" data-speed="0.75" aria-pressed="false">0.75×</button>
+              <button type="button" class="btn btn-ghost speed" data-speed="1" aria-pressed="true">1×</button>
+            </div>
+
+            <h2>2. Machine transcript <span class="badge">machine-made</span></h2>
+            <div id="translate-box">
+              <label for="model">Model</label>
+              <select id="model"></select>
+              <label id="consent-label" class="check"><input type="checkbox" id="consent">
+                <span id="consent-text"><strong>Translate sends this video to Sign-Speak.</strong> They may keep it and train AI on it permanently, and this cannot be undone. I agree, and so does everyone in the video. (<a href="https://develop.sign-speak.com/tos" target="_blank" rel="noopener noreferrer">Terms</a>, <a href="https://develop.sign-speak.com/eula" target="_blank" rel="noopener noreferrer">EULA</a>, <a href="https://www.sign-speak.com/legal/privacy" target="_blank" rel="noopener noreferrer">Privacy</a>)</span>
+              </label>
+              <button type="button" id="btn-translate" class="btn btn-primary" disabled>Translate to English</button>
+            </div>
+            <ol id="steps" class="steps" hidden>
+              <li data-step="uploading">Upload</li><li data-step="checking">Check video</li><li data-step="translating">Translate</li>
+            </ol>
+            <p id="job-error" class="banner rose" hidden></p>
+            <div id="machine"></div>
+            <button type="button" id="btn-delete-upload" class="btn btn-ghost" hidden>Delete the copy at Sign-Speak</button>
+          </div>
+
+          <div class="card">
+            <h2>3. My transcript <span id="save-state" class="badge"></span></h2>
+            <label for="title">Title</label>
+            <input type="text" id="title" maxlength="200" placeholder="Untitled entry">
+            <label for="text">Transcript</label>
+            <textarea id="text" rows="12" placeholder="Write here, or translate the video and correct the result."></textarea>
+            <p id="prefilled" class="muted small" hidden>Copied from the machine transcript. Check it against your video, then save.</p>
+            <div class="row">
+              <button type="button" id="btn-save" class="btn btn-primary">Save entry</button>
+              <span class="muted small">or Ctrl+S</span>
+            </div>
+            <p class="small">Saved as <code id="path"></code></p>
+            <details><summary>Show the Markdown file</summary><pre id="markdown" tabindex="0"></pre></details>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
