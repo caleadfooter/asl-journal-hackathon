@@ -1,6 +1,7 @@
 """Offline tests: python -m unittest discover tests. A fake API on 127.0.0.1; no key, no internet."""
 import http.client
 import json
+import re
 import sys
 import tempfile
 import threading
@@ -326,9 +327,17 @@ class ServerTests(Base):
             self.assertEqual((res.status, self.api.log), (status, []))
         self.assertIsNone(self.ask("GET", f"/api/entries/{entry_id}")[1]["job"])
 
-    def test_page_sends_the_real_checkbox(self):
+    def test_pressing_the_button_is_the_only_way_to_send(self):
         script = (server.ROOT / "static" / "app.js").read_text(encoding="utf-8")
-        self.assertIn('consent: $("consent").checked, stand_in: config.stand_in', script)
+        page = (server.ROOT / "static" / "index.html").read_text(encoding="utf-8")
+        # Consent is true only while the notice is shown, and only the click handler starts a translation.
+        self.assertIn('consent: !$("notice").hidden, check: isCheck(), stand_in: config.stand_in', script)
+        self.assertEqual(script.count("/translate`"), 1)
+        self.assertEqual(re.findall(r".*\btranslate\b[;(].*", script),
+                         ["async function translate(event) {", '$("btn-translate").onclick = translate;'])
+        self.assertNotIn('type="checkbox"', page)
+        self.assertNotIn("<form", page)
+        self.assertLess(page.index('id="notice"'), page.index('id="btn-translate"'))
         self.assertNotIn("consent: true", script)
 
     def test_echoed_key_never_reaches_the_browser(self):
@@ -337,6 +346,25 @@ class ServerTests(Base):
         entry_id = self.new()
         self.translate(entry_id)
         self.assertIn("no credits", self.finish(entry_id)["job"]["error"])  # ask() checks every reply for the key
+
+    def test_check_never_sends_and_consent_time_is_kept(self):
+        entry_id = self.new()
+        url, meta = f"/api/entries/{entry_id}/translate", self.journal.entries / entry_id / "meta.json"
+        check = {"model": "iris.5.glance", "consent": True, "check": True, "stand_in": False}
+        self.assertEqual(self.ask("POST", url, check)[0].status, 409)  # no job to check
+        self.assertEqual(self.api.log, [])
+        self.assertNotIn("consent", json.loads(meta.read_text()))
+        self.api.job_down = True
+        self.translate(entry_id)
+        self.finish(entry_id)
+        agreed = json.loads(meta.read_text())["consent"]
+        self.api.job_down = False
+        time.sleep(1.1)
+        sent = len(self.api.log)
+        self.assertEqual(self.ask("POST", url, check)[0].status, 200)
+        self.assertEqual(self.finish(entry_id)["job"]["state"], "done")
+        self.assertEqual(len(self.api.log), sent)  # the log holds every POST
+        self.assertEqual(json.loads(meta.read_text())["consent"], agreed)
 
     def test_edit_leaves_machine_text_untouched(self):
         entry_id = self.new()

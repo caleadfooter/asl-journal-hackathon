@@ -201,7 +201,6 @@ function show(entry) {
     $("video-problem").hidden = true;
     $("video").src = "/video/" + entry.id;
     setSpeed(1);
-    $("consent").checked = false;
     $("main").focus();
   }
   render(changed);
@@ -234,7 +233,7 @@ function render(refill) {
   const stopped = e.job && e.job.state === "failed" && free.includes(e.job.model) ? e.job.model : "";
   $("model").value = running ? e.job.model : refill && (unfinished || stopped) ? unfinished || stopped : free.includes(chosen) ? chosen : free.includes("iris.5.glance") ? "iris.5.glance" : free[0] || "";
   $("translate-box").hidden = !running && !free.length;
-  $("model").disabled = $("consent").disabled = running;
+  $("model").disabled = running;
   renderTranslateButton();
 
   renderProgress(running, unfinished);
@@ -317,11 +316,11 @@ function renderProgress(running, unfinished) {
   } else if (state === "failed") {
     setText("progress-text", "✕ The translation did not finish");
     setText("progress-note", `${job.error} Your video is safe. ` + (unfinished
-      ? `Sign-Speak already has this job. Keep the model ${unfinished}, tick the box and press Check translation. That does not start a new job.`
-      : "To try again, tick the box and press Translate to English."));
+      ? `Sign-Speak already has this job. Keep the model ${unfinished} and press Check translation. That does not start a new job.`
+      : "To try again, press Translate to English."));
   } else if (state === "unfinished") {
     setText("progress-text", "A translation was started but not collected");
-    setText("progress-note", `Keep the model ${unfinished}, tick the box and press Check translation. That does not start a new job.`);
+    setText("progress-note", `Keep the model ${unfinished} and press Check translation. That does not start a new job.`);
   }
   tick();
 }
@@ -352,10 +351,17 @@ function renderTranslateButton() {
   const running = Boolean(current && current.job && current.job.state === "running");
   const model = $("model").value;
   setText("model-about", MODEL_ABOUT[model] ? `${MODEL_ABOUT[model]} (Sign-Speak's description)` : "");
-  $("btn-translate").textContent = running ? "Translating…"
-    : current && (current.unfinished || []).includes(model) ? "Check translation"
-    : current && current.machine.length ? "Translate again with this model" : "Translate to English";
-  $("btn-translate").disabled = running || !(config.stand_in || (config.key && $("consent").checked));
+  const check = isCheck();
+  const again = Boolean(current && current.machine.length);
+  $("btn-translate").textContent = running ? "Translating…" : check ? "Check translation"
+    : again ? "Translate again with this model" : "Translate to English";
+  $("btn-translate").disabled = running || Date.now() < pauseUntil || !(config.stand_in || config.key);
+  // Pressing the button is the agreement, so this stays in view beside it.
+  setText("notice-what", check ? "This only checks the job Sign-Speak already has. It does not send the video again."
+    : again ? "Pressing this has Sign-Speak translate this video again with this model. If they no longer have a copy, it is sent again."
+    : "Pressing this sends this video to Sign-Speak.");
+  setText("notice-terms", (check ? "They may keep the video already sent and train AI on it permanently, and this cannot be undone."
+    : "They may keep it and train AI on it permanently, and this cannot be undone. By pressing, you confirm that you and everyone in the video agree."));
 }
 function edited() {
   if (!current) return;
@@ -384,16 +390,19 @@ async function save() {
   } finally { $("btn-save").disabled = false; }
 }
 
-async function translate() {
+const isCheck = () => Boolean(current && (current.unfinished || []).includes($("model").value));
+let pauseUntil = 0; // a click meant for the old button must not start another translation
+
+async function translate(event) {
+  if (event && event.detail > 1) return; // the second half of a double-click
   const id = current.id;
   if ($("btn-translate").disabled) return;
   $("btn-translate").disabled = true;
   say("");
   try {
-    const entry = await post(`/api/entries/${id}/translate`, { model: $("model").value, consent: $("consent").checked, stand_in: config.stand_in });
+    const entry = await post(`/api/entries/${id}/translate`, { model: $("model").value, consent: !$("notice").hidden, check: isCheck(), stand_in: config.stand_in });
     startedAt.delete(id);
     if (current && current.id === id) {
-      $("consent").checked = false; // sending again needs a new yes
       current = entry;
       render(false);
       $("progress").scrollIntoView({ block: "nearest" });
@@ -415,6 +424,7 @@ async function poll(id) {
       if (current && current.id === id) {
         current = entry;
         if (!running && entry.job && entry.job.state === "done") arrived.add(id);
+        if (!running) { pauseUntil = Date.now() + 1500; setTimeout(renderTranslateButton, 1600); }
         render(!running && entry.job && entry.job.state === "failed" && !drafts.has(id));
         if (!running) {
           $("progress").scrollIntoView({ block: "nearest" });
@@ -466,7 +476,7 @@ $("video").onerror = () => { $("video-problem").hidden = false; };
 $("video").ontimeupdate = () => document.querySelectorAll(".segments button").forEach((b) =>
   b.classList.toggle("now", $("video").currentTime >= Number(b.dataset.start) && $("video").currentTime < Number(b.dataset.end)));
 document.querySelectorAll(".speed").forEach((b) => { b.onclick = () => setSpeed(Number(b.dataset.speed)); });
-$("consent").onchange = $("model").onchange = renderTranslateButton;
+$("model").onchange = renderTranslateButton;
 $("btn-translate").onclick = translate;
 $("btn-delete-upload").onclick = deleteUpload;
 $("title").oninput = $("text").oninput = edited;
@@ -484,7 +494,7 @@ window.addEventListener("beforeunload", (e) => { if (drafts.size || pending || r
     $("mode").classList.toggle("amber", config.stand_in);
     $("stand-in-banner").hidden = !config.stand_in;
     $("key-banner").hidden = config.stand_in || config.key;
-    $("consent-label").hidden = config.stand_in;
+    $("notice").hidden = config.stand_in;
     await refreshList();
   } catch (error) { say(error.message, "rose"); }
 })();

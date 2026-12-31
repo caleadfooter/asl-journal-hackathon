@@ -65,7 +65,7 @@ Steps:
 5. Open http://127.0.0.1:8765
 6. Press **Record with webcam** and allow the camera. Press **Start recording**, sign, then press **Stop recording**. Or press **Upload a video** and choose a file.
 7. Watch it, then press **Use this video**. **Record again** starts over.
-8. Read the notice, tick the box, and press **Translate to English**.
+8. Read the notice beside the button, then press **Translate to English**. Pressing it is your agreement to send the video.
 9. Correct the English in **My transcript**, add a title, and press **Save entry**.
 
 **Which model?** Keep `iris.5.glance`, or choose another before step 8. A line under the selector describes your choice:
@@ -102,7 +102,7 @@ Your entry is in `data/entries/`, in its own folder. `entry.md` links the video,
 ## 5. If something goes wrong
 
 - **The translation seems stuck.** If the timer is moving, it is still working. Do not start another. You can keep writing.
-- **You see "The translation did not finish", or the app or computer stopped.** Your video is saved. Start the app again if needed and open the entry from **Entries**. If the button says **Check translation** once you tick the box, press it: this checks the job Sign-Speak already has and does not start a new one. If the button says **Translate to English**, no job was recorded, so pressing it starts a new job, which can use credit.
+- **You see "The translation did not finish", or the app or computer stopped.** Your video is saved. Start the app again if needed and open the entry from **Entries**. If the button says **Check translation**, press it: this checks the job Sign-Speak already has and does not start a new one. If the button says **Translate to English**, no job was recorded, so pressing it starts a new job, which can use credit.
 - **Translate again with this model.** This button appears after a translation finishes. It runs a different model on the same video and uses more credit. You do not need it.
 - **"The camera could not start."** Allow the camera for this page in the browser, close other apps that use it, and try again. Or press **Upload a video**.
 - **"No API key found."** Stop the app, set the key again in the same terminal, and start the app from there.
@@ -112,7 +112,7 @@ Your entry is in `data/entries/`, in its own folder. `entry.md` links the video,
 
 ## 6. Privacy and cost
 
-- A video goes to Sign-Speak only when you tick the box and press **Translate to English**. Sign-Speak may keep it and train on it permanently. Everyone in the video must agree.
+- A video goes to Sign-Speak only when you press **Translate to English**, or **Translate again with this model** if Sign-Speak no longer has a copy. Pressing means that you and everyone in the video agree. Sign-Speak may keep it and train on it permanently, and this cannot be undone.
 - Before sending, the app removes location, camera and date tags from a temporary copy. It does not check the picture or sound. Webcam recordings have no sound; an uploaded video's sound is sent.
 - Each translation uses your Sign-Speak credit. In our runs, the billed time was the length of the video, once for each model. See Sign-Speak's site for prices.
 - To delete an upload, open the entry and press **Delete the copy at Sign-Speak**. They say the file is purged within 14 days, and that transcripts are kept for 30 days. Deleting does not undo any training use.

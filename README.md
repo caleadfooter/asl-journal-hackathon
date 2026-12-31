@@ -32,7 +32,7 @@ You need Python 3.10 or newer, a current Chrome or Edge, and a Sign-Speak API ke
 3. Start the app: `python server.py`
 4. Open http://127.0.0.1:8765
 
-Press **Record with webcam**, sign, stop, review, then **Use this video**. Tick the consent box and press **Translate to English**. This can take a few minutes; a timer and the current step show that it is working. The English goes into the text box as a machine draft, unless you have already written there. Correct it, then press **Save entry**. If you save it unedited, `entry.md` says so. **Upload a video** takes an MP4, MOV or WebM file instead.
+Press **Record with webcam**, sign, stop, review, then **Use this video**. Read the notice beside the button, then press **Translate to English**. Pressing it is your agreement to send the video. This can take a few minutes; a timer and the current step show that it is working. The English goes into the text box as a machine draft, unless you have already written there. Correct it, then press **Save entry**. If you save it unedited, `entry.md` says so. **Upload a video** takes an MP4, MOV or WebM file instead.
 
 On macOS and Linux the command may be `python3`.
 
@@ -40,7 +40,7 @@ To look around without a key, run `python server.py --stand-in`. Every translati
 
 ## Privacy
 
-- Nothing is sent until you press Translate. Sign-Speak may keep the video and train on it permanently. Only send a video if everyone in it agrees.
+- Nothing is sent until you press **Translate to English**. Pressing it means that you and everyone in the video agree. Sign-Speak may keep the video and train on it permanently, and this cannot be undone. The app records the time you agreed. **Check translation** does not send the video again.
 - The server listens on `127.0.0.1` only. The key stays in the server and goes only to `api.sign-speak.com`.
 - Webcam recordings have no sound. An uploaded video that has sound is sent with it.
 - Before upload, the app makes a temporary copy and blanks descriptive metadata in the MP4, MOV or WebM file, such as location, camera and date tags. If it cannot follow the file, or finds an extra data track (some phone and action camera videos have one), it refuses and sends nothing. It does not inspect the picture, the sound or data hidden inside them. Your original is not changed, so it may still contain your location.

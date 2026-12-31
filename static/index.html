@@ -71,10 +71,9 @@
               <label for="model">Model</label>
               <select id="model" aria-describedby="model-about"></select>
               <p id="model-about" class="small" role="status"></p>
-              <label id="consent-label" class="check"><input type="checkbox" id="consent">
-                <span id="consent-text"><strong>Translate sends this video to Sign-Speak.</strong> They may keep it and train AI on it permanently, and this cannot be undone. I agree, and so does everyone in the video. (<a href="https://develop.sign-speak.com/tos" target="_blank" rel="noopener noreferrer">Terms</a>, <a href="https://develop.sign-speak.com/eula" target="_blank" rel="noopener noreferrer">EULA</a>, <a href="https://www.sign-speak.com/legal/privacy" target="_blank" rel="noopener noreferrer">Privacy</a>)</span>
-              </label>
-              <button type="button" id="btn-translate" class="btn btn-primary" disabled>Translate to English</button>
+              <p id="notice" class="notice"><strong id="notice-what"></strong> <span id="notice-terms"></span>
+                (<a href="https://develop.sign-speak.com/tos" target="_blank" rel="noopener noreferrer">Terms</a>, <a href="https://develop.sign-speak.com/eula" target="_blank" rel="noopener noreferrer">EULA</a>, <a href="https://www.sign-speak.com/legal/privacy" target="_blank" rel="noopener noreferrer">Privacy</a>)</p>
+              <button type="button" id="btn-translate" aria-describedby="notice" class="btn btn-primary" disabled>Translate to English</button>
             </div>
             <div id="progress" class="progress" hidden>
               <div class="progress-head">

@@ -208,7 +208,7 @@ class Journal:
         tmp.write_bytes("\n".join(lines).encode("utf-8"))
         signspeak.replace(tmp, folder / "entry.md")
 
-    def translate(self, entry_id, model):
+    def translate(self, entry_id, model, check=False):
         if model not in MODELS:
             raise Problem(400, "Unknown model.")
         with self.lock:
@@ -216,8 +216,11 @@ class Journal:
             meta = read_json(folder / "meta.json")
             if (self.jobs.get(entry_id) or {}).get("state") == "running":
                 raise Problem(409, "A translation is already running for this entry.")
+            unfinished = model in self.view(entry_id)["unfinished"]
+            if check and not unfinished:  # a check must never turn into a new upload
+                raise Problem(409, "There is no job left to check. Nothing was sent. Reload the page.")
             self.jobs[entry_id] = {"state": "running", "model": model, "step": "starting", "started": time.time()}
-            if not self.stand_in:
+            if not self.stand_in and not unfinished:
                 meta["consent"] = datetime.now().astimezone().isoformat(timespec="seconds")
                 write_json(folder / "meta.json", meta)
         threading.Thread(target=self._work, args=(entry_id, folder, meta["video"], model),
@@ -416,8 +419,8 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("stand_in") is not journal.stand_in:
                 raise Problem(409, "This page is out of date. Nothing was sent. Save your text, then reload the page.")
             if not journal.stand_in and body.get("consent") is not True:
-                raise Problem(400, "Tick the consent box first. Nothing was sent.")
-            journal.translate(entry_id, body.get("model"))
+                raise Problem(400, "Nothing was sent: the page did not confirm that you agree. Reload the page.")
+            journal.translate(entry_id, body.get("model"), body.get("check") is True)
         else:
             journal.delete_upload(entry_id)
         self.reply(journal.view(entry_id))
