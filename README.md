@@ -32,6 +32,8 @@ You need Python 3.10 or newer, a current Chrome or Edge, and a Sign-Speak API ke
 
 Press **Record with webcam**, sign, stop, review, then **Use this video**. Tick the consent box and press **Translate to English**. Correct the draft and save. **Upload a video** takes an MP4, MOV or WebM file instead.
 
+On macOS and Linux the command may be `python3`.
+
 To look around without a key, run `python server.py --stand-in`. Every translation is then made up and labelled that way, and nothing leaves your computer.
 
 ## Privacy
