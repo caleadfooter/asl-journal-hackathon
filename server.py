@@ -202,15 +202,32 @@ class Journal:
         return meta["rev"] if meta.get("rev") and meta.get("rev_text") == digest else "file-" + digest
 
     @staticmethod
-    def machine(folder):
+    def results(folder):
+        """(model, number, path) for each saved reply, in model order, then in the order they were run."""
         found = []
-        for model in MODELS:
-            path = folder / "machine" / f"{model}.json"
+        for path in (folder / "machine").glob("*.json"):
+            match = re.fullmatch(r"(iris\.5\.[a-z]+)(?:\.([1-9]\d*))?", path.stem)
+            if match and match[1] in MODELS:
+                found.append((match[1], int(match[2] or 1), path))
+        return sorted(found, key=lambda r: (MODELS.index(r[0]), r[1]))
+
+    @staticmethod
+    def next_run(folder, model):
+        """The name of this model's next result. It stays the same until that result is saved,
+        so a retry or a restart continues the same run and its idempotency key."""
+        number = max((n for m, n, _ in Journal.results(folder) if m == model), default=0) + 1
+        return model if number == 1 else f"{model}.{number}"
+
+    @staticmethod
+    def machine(folder):
+        """Every kept result. "requested" names it: the model, then .2, .3 for repeats with that model."""
+        found = []
+        for model, number, path in Journal.results(folder):
             raw = read_json(path)
             if raw:
                 stamp = raw.get("completed_at")
                 found.append({
-                    "requested": model, "model": raw.get("model") or model, "text": raw.get("text") or "",
+                    "requested": path.stem, "chosen": model, "model": raw.get("model") or model, "text": raw.get("text") or "",
                     "stand_in": bool(raw.get("stand_in")), "file": f"machine/{path.name}",
                     "completed": datetime.fromtimestamp(stamp).astimezone().isoformat() if stamp else None,
                     "segments": [{k: s.get(k) for k in ("start", "end", "text")}
@@ -226,8 +243,8 @@ class Journal:
             return {**meta, "rev": self.rev(meta, folder), "machine": self.machine(folder), "job": self.jobs.get(entry_id),
                     "uploaded": bool(state.get("file_id")),
                     # Started at Sign-Speak, result not fetched. Translating again with this model only checks it.
-                    "unfinished": [m for m, run in state.get("runs", {}).items() if run.get("translation_id")
-                                   and not (folder / "machine" / f"{m}.json").exists()],
+                    "unfinished": [m for m in MODELS if state.get("runs", {}).get(
+                        self.next_run(folder, m), {}).get("translation_id")],
                     "base": self.base(meta, folder), "changes": self.changes(meta, folder),
                     "transcript": text.read_text(encoding="utf-8") if text.exists() else None,
                     "markdown": (folder / "entry.md").read_text(encoding="utf-8")}
@@ -269,7 +286,10 @@ class Journal:
         if draft is None or not text.exists():
             return None
         parts = word_diff(draft["text"], text.read_text(encoding="utf-8"))
+        # A time tells apart results from the same model.
+        repeated = sum(m["chosen"] == draft["chosen"] for m in self.machine(folder)) > 1
         return {"model": draft["model"], "file": draft["file"], "parts": parts,
+                "completed": draft["completed"] if repeated else None,
                 "removed": count_words(parts, "removed"), "added": count_words(parts, "added")}
 
     def save(self, entry_id, title, text, parents, rev, **started_from):
@@ -319,7 +339,8 @@ class Journal:
         stand_in = read_json(folder / "meta.json")["stand_in"]
         name = "Stand-in translation" if stand_in else "Sign-Speak's translation"
         tmp = folder / "changes.tmp"
-        tmp.write_bytes((f"--- {name} by {changes['model']} ({changes['file']})\n"
+        exact = f", {changes['completed']}" if changes["completed"] else ""
+        tmp.write_bytes((f"--- {name} by {changes['model']}{exact} ({changes['file']})\n"
                          "+++ My journal entry (transcript.txt)\n"
                          f"# Word diff: [-removed-] {{+added+}}. {count}.\n\n{body}\n").encode("utf-8"))
         signspeak.replace(tmp, path)
@@ -327,7 +348,7 @@ class Journal:
         def plain(text):  # shown as written, not as Markdown or HTML
             return re.sub(r"([\\`*_~\[\]#|])", r"\\\1", text).replace("&", "&amp;").replace("<", "&lt;")
         marks = {"same": "{}", "removed": "<del>{}</del>", "added": "<ins>{}</ins>"}
-        lines = ["## Changes", "", f"{name}, by `{changes['model']}`, compared with my journal entry: {count}.", ""]
+        lines = ["## Changes", "", f"{name}, by `{changes['model']}`{exact}, compared with my journal entry: {count}.", ""]
         if count != "No changes":
             lines += [" ".join(marks[op].format(plain(text)) for op, text in changes["parts"]), "",
                       "Struck through: removed. Underlined: added.", ""]
@@ -347,7 +368,9 @@ class Journal:
         machine = self.machine(folder)
         if text.exists():
             words = text.read_text(encoding="utf-8")
-            draft = next((m for m in machine if m["text"].strip() and m["text"].split() == words.split()), None)
+            base = self.base(meta, folder)
+            draft = next((m for m in sorted(machine, key=lambda m: m["requested"] != base)
+                          if m["text"].strip() and m["text"].split() == words.split()), None)
             changes = self.changes(meta, folder)
             lines += [f"## Journal entry ({'stand-in' if meta['stand_in'] else 'Sign-Speak'} draft, not edited)\n\nSaved exactly as `{draft['model']}` wrote it. "
                       "It may be wrong." if draft else "## My journal entry", "",
@@ -366,7 +389,8 @@ class Journal:
         tmp.write_bytes("\n".join(lines).encode("utf-8"))
         signspeak.replace(tmp, folder / "entry.md")
 
-    def translate(self, entry_id, model, check=False):
+    def translate(self, entry_id, model, check=False, seen=0):
+        """seen: how many results from this model the page showed when the button was pressed."""
         if model not in MODELS:
             raise Problem(400, "Unknown model.")
         with self.lock:
@@ -379,14 +403,21 @@ class Journal:
             unfinished = model in self.view(entry_id)["unfinished"]
             if check and not unfinished:  # a check must never turn into a new upload
                 raise Problem(409, "There is no job left to check. Nothing was sent. Reload the page.")
+            # A page that missed a result must not start another job, which would be charged again.
+            if type(seen) is not int or seen != sum(m == model for m, _, _ in self.results(folder)):
+                raise Problem(409, "This entry has a newer translation than this page shows. Nothing was sent. Reload the page.")
+            run = self.next_run(folder, model)
+            if "base" not in meta and (folder / "transcript.txt").exists():
+                meta["base"] = self.base(meta, folder)  # settle it now, before another result could look closer
+                write_json(folder / "meta.json", meta)
             self.jobs[entry_id] = {"state": "running", "model": model, "step": "starting", "started": time.time()}
             if not self.stand_in and not unfinished:
                 meta["consent"] = datetime.now().astimezone().isoformat(timespec="seconds")
                 write_json(folder / "meta.json", meta)
-        threading.Thread(target=self._work, args=(entry_id, folder, meta["video"], model),
+        threading.Thread(target=self._work, args=(entry_id, folder, meta["video"], model, run),
                          daemon=True).start()
 
-    def _work(self, entry_id, folder, video, model):
+    def _work(self, entry_id, folder, video, model, run):
         def update(**fields):
             with self.lock:
                 self.jobs[entry_id] = {"model": model, "started": self.jobs[entry_id]["started"], **fields}
@@ -395,7 +426,7 @@ class Journal:
             update(state="running", step=step)
         try:
             self.client_factory().translate(folder / video, model, folder / "api-state.json",
-                                            folder / "machine" / f"{model}.json", progress)
+                                            folder / "machine" / f"{run}.json", progress, run_name=run)
             with self.lock:
                 self.write_markdown(folder)
                 update(state="done", ended=time.time())
@@ -808,7 +839,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise Problem(409, "This page is out of date. Nothing was sent. Save your text, then reload the page.")
             if not journal.stand_in and body.get("consent") is not True:
                 raise Problem(400, "Nothing was sent: the page did not confirm that you agree. Reload the page.")
-            journal.translate(entry_id, body.get("model"), body.get("check") is True)
+            journal.translate(entry_id, body.get("model"), body.get("check") is True, body.get("seen", 0))
         elif action == "delete":
             self.reply(journal.delete(entry_id, body.get("at_sign_speak") is True))
             return

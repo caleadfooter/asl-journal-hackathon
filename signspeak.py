@@ -348,11 +348,14 @@ class Client:
             write_json(state_path, state)
 
     def translate(self, video, model, state_path, raw_path, progress=lambda step: None,
-                  max_seconds=None):
-        """Upload once, translate once per model, save the exact reply bytes.
+                  max_seconds=None, run_name=None):
+        """Upload once, translate once per run, save the exact reply bytes.
+
+        A run is named after its model unless run_name says otherwise; a repeat with the
+        same model has its own name, so its own key, job and file.
 
         IDs and the idempotency key are saved as they become known, so running this
-        again with the same model normally checks the same job. If the upload is gone
+        again with the same run normally checks the same job. If the upload is gone
         and no job ID was saved, a new job is started.
         """
         if model not in MODELS:
@@ -361,7 +364,8 @@ class Client:
             return read_json(raw_path)
         state = read_json(state_path, {})
         runs = state.setdefault("runs", {})
-        run = runs.setdefault(model, {})
+        run_name = run_name or model
+        run = runs.setdefault(run_name, {})
 
         if not run.get("translation_id"):
             info = None
@@ -421,7 +425,7 @@ class Client:
                     out.write(raw)
                 return job
             if status in ("failed", "canceled"):
-                runs.pop(model)  # the next try is a new job with a new key
+                runs.pop(run_name)  # the next try is a new job with a new key
                 write_json(state_path, state)
                 raise ApiError((job.get("error") or {}).get("code") or "processing_failed")
             self._sleep(1 if attempt < 10 else 3)

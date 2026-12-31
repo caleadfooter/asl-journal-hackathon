@@ -311,21 +311,19 @@ function render(refill) {
   $("btn-delete").disabled = running;
   if (running) $("delete-box").hidden = true;
 
-  const ran = new Set(e.machine.map((m) => m.requested));
   const chosen = $("model").value;
-  $("model").replaceChildren(...config.models.map((m) => el("option", { value: m, textContent: m + (ran.has(m) ? " (done)" : ""), disabled: ran.has(m) })));
-  const free = config.models.filter((m) => !ran.has(m));
+  $("model").replaceChildren(...config.models.map((m) => el("option", { value: m, textContent: m })));
+  const free = config.models;
   // A stopped job comes first: the same model checks that job instead of starting a new one.
   const unfinished = (e.unfinished || []).find((m) => free.includes(m));
   const stopped = e.job && e.job.state === "failed" && free.includes(e.job.model) ? e.job.model : "";
   $("model").value = running ? e.job.model : refill && (unfinished || stopped) ? unfinished || stopped : free.includes(chosen) ? chosen : free.includes("iris.5.glance") ? "iris.5.glance" : free[0] || "";
-  $("translate-box").hidden = !running && !free.length;
   $("model").disabled = running;
   renderTranslateButton();
 
   renderProgress(running, unfinished);
 
-  $("machine").replaceChildren(...e.machine.map((m) => {
+  $("machine").replaceChildren(...newestFirst(e.machine).map((m) => {
     const box = el("div", { className: "result" + (m.stand_in ? " fake" : "") });
     box.append(el("p", { className: "small muted", textContent: `${m.stand_in ? "STAND-IN, not from Sign-Speak" : "Sign-Speak"} · ${m.model} · ${m.completed ? when(m.completed) : ""} · May be wrong` }));
     if (!m.text) box.append(el("p", { textContent: "No signing was found in this video." }));
@@ -352,10 +350,12 @@ function renderWords() {
   renderDraftNote();
 }
 
+const newestFirst = (results) => [...results].sort((a, b) => Date.parse(b.completed) - Date.parse(a.completed));
+
 // Puts a finished translation in the text box, but never over words that are already there.
 function fillFromMachine() {
   const e = current;
-  const newest = [...e.machine].sort((a, b) => Date.parse(b.completed) - Date.parse(a.completed))[0];
+  const newest = newestFirst(e.machine)[0];
   if (!newest || !newest.text || offered.has(e.id + newest.requested)) return;
   if (e.transcript !== null && !arrived.has(e.id)) return;
   if (drafts.has(e.id) && base && !arrived.has(e.id)) return; // a draft that was cleared on purpose
@@ -406,13 +406,13 @@ function renderChanges() {
   if (!c) return;
   const n = (count) => `${count} word${count === 1 ? "" : "s"}`;
   const same = !c.removed && !c.added;
-  setText("changes-count", `Compared with ${current.stand_in ? "the stand-in translation" : "Sign-Speak's translation"} by ${c.model}: ${same ? "No changes" : `${n(c.removed)} removed, ${n(c.added)} added`}.` + (drafts.has(current.id) ? " This is from your last save. It updates when your changes are saved." : ""));
+  setText("changes-count", `Compared with ${current.stand_in ? "the stand-in translation" : "Sign-Speak's translation"} by ${c.model}${c.completed ? ` from ${when(c.completed)}` : ""}: ${same ? "No changes" : `${n(c.removed)} removed, ${n(c.added)} added`}.` + (drafts.has(current.id) ? " This is from your last save. It updates when your changes are saved." : ""));
   $("changes-text").hidden = $("changes-key").hidden = same;
   $("changes-text").replaceChildren(...c.parts.flatMap(([op, text]) => [el({ removed: "del", added: "ins" }[op] || "span", { textContent: text }), " "]));
 }
 
 const words = (text) => text.trim().split(/\s+/).join(" ");
-const machineDraft = () => $("text").value.trim() && current.machine.find((m) => words(m.text) === words($("text").value));
+const machineDraft = () => $("text").value.trim() && [...current.machine].sort((a, b) => (b.requested === base) - (a.requested === base)).find((m) => words(m.text) === words($("text").value));
 
 function renderDraftNote() {
   const draft = machineDraft();
@@ -497,13 +497,14 @@ function renderTranslateButton() {
   const model = $("model").value;
   setText("model-about", MODEL_ABOUT[model] ? `${MODEL_ABOUT[model]} (Sign-Speak's description)` : "");
   const check = isCheck();
-  const again = Boolean(current && current.machine.length);
+  const again = Boolean(current && current.machine.length), same = resultsFrom(model) > 0;
   $("btn-translate").textContent = running ? "Translating…" : check ? "Check translation"
-    : again ? "Translate again with this model" : "Translate to English";
+    : same ? "Translate again with this model" : again ? "Translate with this model too" : "Translate to English";
   $("btn-translate").disabled = running || Date.now() < pauseUntil || !(config.stand_in || config.key);
   // Pressing the button is the agreement, so this stays in view beside it.
   setText("notice-what", check ? "This only checks the job Sign-Speak already has. It does not send the video again."
-    : again ? "Pressing this has Sign-Speak translate this video again with this model. If they no longer have a copy, it is sent again."
+    : same ? "You already have a translation from this model. Pressing this runs a new one and uses Sign-Speak credit again. Your earlier translation is kept. If they no longer have a copy of the video, it is sent again."
+    : again ? "Pressing this has Sign-Speak translate this video with this model too, which uses more credit. If they no longer have a copy of the video, it is sent again."
     : "Pressing this sends this video to Sign-Speak.");
   setText("notice-terms", (check ? "They may keep the video already sent and train AI on it permanently, and this cannot be undone."
     : "They may keep it and train AI on it permanently, and this cannot be undone. By pressing, you confirm that you and everyone in the video agree."));
@@ -651,6 +652,7 @@ async function save() {
   } finally { $("btn-save").disabled = false; }
 }
 
+const resultsFrom = (model) => (current ? current.machine.filter((m) => m.chosen === model).length : 0);
 const isCheck = () => Boolean(current && (current.unfinished || []).includes($("model").value));
 let pauseUntil = 0; // a click meant for the old button must not start another translation
 
@@ -661,7 +663,7 @@ async function translate(event) {
   $("btn-translate").disabled = true;
   say("");
   try {
-    const entry = await take(id, () => post(`/api/entries/${id}/translate`, { model: $("model").value, consent: !$("notice").hidden, check: isCheck(), stand_in: config.stand_in }));
+    const entry = await take(id, () => post(`/api/entries/${id}/translate`, { model: $("model").value, consent: !$("notice").hidden, check: isCheck(), stand_in: config.stand_in, seen: resultsFrom($("model").value) }));
     startedAt.delete(id);
     if (current && current.id === id) {
       update(entry);

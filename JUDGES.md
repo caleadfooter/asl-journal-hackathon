@@ -112,7 +112,7 @@ Your entry is in `data/entries/`, in its own folder. `entry.md` links the video,
 
 - **The translation seems stuck.** If the timer is moving, it is still working. Do not start another. You can keep writing.
 - **You see "The translation did not finish", or the app or computer stopped.** Your video is saved. Start the app again if needed and open the entry from **Entries**. If the button says **Check translation**, press it: this checks the job Sign-Speak already has and does not start a new one. If the button says **Translate to English**, no job was recorded, so pressing it starts a new job, which can use credit.
-- **Translate again with this model.** This button appears after a translation finishes. It runs a different model on the same video and uses more credit. You do not need it.
+- **Translate again with this model.** This button appears when you already have a translation from the chosen model. It runs a new one, which uses more credit, and keeps the earlier one. With another model chosen, the button says **Translate with this model too**. You do not need either.
 - **"The camera could not start."** Allow the camera for this page in the browser, close other apps that use it, and try again. Or press **Upload a video**.
 - **"No API key found."** Stop the app, set the key again in the same terminal, and start the app from there.
 - **"Port 8765 is in use."** Run `python server.py --port 8766` and open http://127.0.0.1:8766.
@@ -123,7 +123,7 @@ Your entry is in `data/entries/`, in its own folder. `entry.md` links the video,
 
 ## 6. Privacy and cost
 
-- A video goes to Sign-Speak only when you press **Translate to English**, or **Translate again with this model** if Sign-Speak no longer has a copy. Pressing means that you and everyone in the video agree. Sign-Speak may keep it and train on it permanently, and this cannot be undone.
+- A video goes to Sign-Speak only when you press **Translate to English**, or when you translate again and Sign-Speak no longer has a copy. Pressing means that you and everyone in the video agree. Sign-Speak may keep it and train on it permanently, and this cannot be undone.
 - Before sending, the app removes location, camera and date tags from a temporary copy. It does not check the picture or sound. Webcam recordings have no sound; an uploaded video's sound is sent.
 - Each translation uses your Sign-Speak credit. In our runs, the billed time was the length of the video, once for each model. See Sign-Speak's site for prices.
 - To delete an upload, open the entry, press **Delete entry** and choose **Delete here and at Sign-Speak**. To keep the entry on your computer, press **Undo** afterwards. They say the file is purged within 14 days, and that translations are kept for 30 days. Deleting does not undo any training use.

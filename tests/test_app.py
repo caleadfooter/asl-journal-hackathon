@@ -784,6 +784,83 @@ class ServerTests(Base):
         self.assertEqual(self.finish(entry_id)["job"]["state"], "done")
         self.assertEqual(len(self.posts("/v1/files")), 1)
 
+    def again(self, entry_id, seen, model="iris.5.glance", **more):
+        return self.ask("POST", f"/api/entries/{entry_id}/translate",
+                        {"model": model, "consent": True, "stand_in": False, "seen": seen, **more})
+
+    def test_same_model_can_run_again_and_every_result_is_kept(self):
+        entry_id = self.new()
+        folder, save = self.journal.entries / entry_id, f"/api/entries/{entry_id}/save"
+        self.translate(entry_id)
+        self.finish(entry_id)
+        first = (folder / "machine/iris.5.glance.json").read_bytes()
+        self.ask("POST", save, {"title": "", "text": "video A mine", "base": "iris.5.glance"})
+        with mock.patch.object(self.api, "marker", "video A mine"):  # the repeat is closer to the saved words
+            self.assertEqual(self.again(entry_id, 1)[0].status, 200)
+            entry = self.finish(entry_id)
+        self.assertEqual([(m["requested"], m["chosen"]) for m in entry["machine"]],
+                         [("iris.5.glance", "iris.5.glance"), ("iris.5.glance.2", "iris.5.glance")])
+        self.assertEqual((folder / "machine/iris.5.glance.json").read_bytes(), first)
+        self.assertEqual((entry["transcript"], entry["base"], entry["changes"]["file"], entry["changes"]["added"]),
+                         ("video A mine", "iris.5.glance", "machine/iris.5.glance.json", 1))
+        self.assertIsNotNone(entry["changes"]["completed"])
+        self.assertIn("(machine/iris.5.glance.2.json)", entry["markdown"])
+        entry = self.ask("POST", save, {"title": "", "text": "video A mine", "base": "iris.5.glance.2"})[1]
+        self.assertEqual((entry["changes"]["file"], entry["changes"]["added"]), ("machine/iris.5.glance.2.json", 0))
+        self.again(entry_id, 2)
+        self.assertEqual(self.finish(entry_id)["machine"][2]["requested"], "iris.5.glance.3")
+        keys = [h["Idempotency-Key"] for _, h, _ in self.posts("/v1/sign/translations")]
+        self.assertEqual((len(keys), len(set(keys)), len(self.posts("/v1/files"))), (3, 3, 1))
+
+    def test_a_stale_page_cannot_start_a_paid_repeat(self):
+        entry_id = self.new()
+        self.translate(entry_id)
+        self.finish(entry_id)
+        for seen in (0, 2, True, None, "1"):
+            self.assertEqual(self.again(entry_id, seen)[0].status, 409)
+        self.assertEqual(self.translate(entry_id).status, 409)  # a page from before repeats existed
+        self.assertEqual(self.again(entry_id, 1, check=True)[0].status, 409)  # a check never starts one
+        self.assertEqual(len(self.posts("/v1/sign/translations")), 1)
+
+    def test_a_repeat_is_resumed_not_charged_twice(self):
+        entry_id = self.new()
+        self.translate(entry_id)
+        self.finish(entry_id)
+        self.api.job_down = True
+        self.again(entry_id, 1)
+        self.assertEqual(self.finish(entry_id)["unfinished"], ["iris.5.glance"])
+        self.app.journal = self.journal = server.Journal(self.dir / "data", self.client)  # a restart
+        self.api.job_down = False
+        self.again(entry_id, 1, check=True)
+        entry = self.finish(entry_id)
+        self.assertEqual((entry["job"]["state"], entry["unfinished"], len(entry["machine"])), ("done", [], 2))
+        self.assertEqual(len(self.posts("/v1/sign/translations")), 2)
+        # The request for a third was sent but never answered: the retry uses the same key.
+        self.api.create_errors = [(503, "overloaded")] * 20
+        self.again(entry_id, 2)
+        self.assertEqual(self.finish(entry_id)["job"]["state"], "failed")
+        self.api.create_errors = []
+        self.app.journal = self.journal = server.Journal(self.dir / "data", self.client)
+        self.again(entry_id, 2)
+        self.assertEqual(self.finish(entry_id)["job"]["state"], "done")
+        keys = [h["Idempotency-Key"] for _, h, _ in self.posts("/v1/sign/translations")]
+        self.assertEqual(len(set(keys)), 3)
+
+    def test_older_entry_keeps_its_comparison_after_a_repeat(self):
+        entry_id = self.new()
+        self.translate(entry_id)
+        self.finish(entry_id)
+        (self.journal.entries / entry_id / "transcript.txt").write_text("video A corrected", encoding="utf-8")
+        with mock.patch.object(self.api, "marker", "video A corrected"):
+            self.again(entry_id, 1)
+            entry = self.finish(entry_id)
+        self.assertEqual((entry["base"], entry["changes"]["added"]), ("iris.5.glance", 1))
+
+    def test_models_are_never_disabled(self):
+        script = (server.ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn("(done)", script)
+        self.assertIn('config.models.map((m) => el("option", { value: m, textContent: m }))', script)
+
     def test_unfinished_job_is_resumed_not_repeated(self):
         """A job that stops after it was created is checked again, also after a restart."""
         entry_id = self.new()
