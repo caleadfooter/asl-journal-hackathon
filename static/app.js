@@ -30,6 +30,8 @@ function say(text, kind = "") {
   $("message").textContent = text;
   $("message").className = "banner " + kind;
   $("message").hidden = !text;
+  clearTimeout(say.timer); // it floats over the page, so only errors stay
+  if (text && !kind) say.timer = setTimeout(() => { $("message").hidden = true; }, 5000);
   if (kind === "rose") $("message").scrollIntoView({ block: "nearest" });
 }
 function el(tag, props = {}, ...children) {
