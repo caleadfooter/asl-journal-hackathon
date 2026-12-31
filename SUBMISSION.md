@@ -5,7 +5,7 @@ Entries are final once sent. Replace everything in [brackets].
 **Project name:** ASL Journal
 
 **Short description (one-line pitch):**
-A private journal you keep in ASL: sign to your webcam, correct the English draft from IRIS 5, and keep your video, the machine transcript and your own words together on your computer.
+A journal you keep in ASL: sign to your webcam, correct the English draft from IRIS 5, and save it all on your own computer. A video is sent to Sign-Speak only when you press Translate.
 
 **What problem does it solve, and who is it for?** (1000 max)
 Journaling apps expect typing or speech. For Deaf people whose first or strongest language is ASL, that means journaling in a second language. ASL Journal is for Deaf and hard of hearing signers who want to journal in ASL and still have text they can read, search and keep. You sign to the webcam, review the recording, and ask Sign-Speak for an English draft. Click a line of the draft to jump to that moment in the video, slow the video down, and correct the English. The app never replaces your signing: the original video stays the source, the machine transcript is kept unchanged and labelled, and your edited words are saved separately. All of it is linked from one plain Markdown file on your own computer. Nothing is sent until you press Translate, and the app says plainly what sending means. Everything is visual, works by keyboard, and never depends on sound.
@@ -22,6 +22,6 @@ All of it was built during the Submission Period: the Sign-Speak API client, the
 IRIS 5 turns the signed entry into the first English draft. The local server uploads the video with POST /v1/files, polls GET /v1/files/{id} until it is ready, starts POST /v1/sign/translations with an iris.5 model and an Idempotency-Key, then polls GET /v1/sign/translations/{id}. It saves the exact reply. The timed segments become clickable lines that move the video to that moment. One upload is reused, so you can compare glimpse, glance, view and gaze on the same entry. IDs are saved as they arrive, so an interrupted translation continues without a second charge. GET /v1/models checks the key, and DELETE /v1/files/{id} removes the uploaded copy. The key stays in the local server and never reaches the browser.
 
 **Technical verification** (1000 max)
-[Choose one: a repository link, a shared private repository, or this explanation.] The build can be checked against API usage: on December 30, 2026, between about 10:54 and 10:57 PM Pacific, one 39.9-second clip was uploaded once and translated once each with iris.5.glimpse, glance, view and gaze (39.933 billed seconds each). The hosted demo replays the iris.5.glance result from that run.
+[Choose one: a repository link, a shared private repository, or this explanation.] The build can be checked against API usage: on December 30, 2026, between about 10:54 and 10:57 PM Pacific, one 39.9-second clip was uploaded once and translated once each with iris.5.glimpse, glance, view and gaze (39.933 billed seconds each). The hosted demo replays the iris.5.gaze result from that run.
 
 **Code repository link:** [optional]
