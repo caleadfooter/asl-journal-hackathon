@@ -8,6 +8,7 @@ import json
 import re
 import secrets
 import shutil
+import socket
 import sys
 import threading
 import time
@@ -285,12 +286,26 @@ class Handler(BaseHTTPRequestHandler):
             action(urlsplit(self.path).path)
         except Problem as problem:
             self.reply({"error": str(problem)}, problem.status)
+            if self.command == "POST":
+                self.finish_refusal()
         except ApiError as error:
             self.reply({"error": str(error)}, 502)
         except (ConnectionError, TimeoutError):
             pass
         except Exception as error:
             self.reply({"error": f"Something went wrong ({type(error).__name__})."}, 500)
+
+    def finish_refusal(self):
+        """Closing with unread upload data makes Windows drop the reply, so read it out briefly."""
+        try:
+            self.wfile.flush()
+            self.connection.shutdown(socket.SHUT_WR)
+            self.connection.settimeout(2)
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and self.connection.recv(1 << 18):
+                pass
+        except OSError:
+            pass
 
     def do_GET(self):
         self.handle_safely(self.get, False)
