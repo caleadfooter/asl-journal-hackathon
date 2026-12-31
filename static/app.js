@@ -1,6 +1,6 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const BUILD = 9; // must match server.py
+const BUILD = 10; // must match server.py
 const drafts = new Map(); // entry id -> words not saved yet: { title, text, base, parents }
 const polling = new Set();
 const arrived = new Set(); // entries whose translation finished while this page was open
@@ -81,7 +81,7 @@ function dates(iso) {
 }
 function matches(e, terms) {
   const draft = drafts.get(e.id) || e;
-  const all = fold([draft.title, draft.text || "", e.translation || "", dates(e.created), e.title ? "" : "Untitled entry"].join("\n"));
+  const all = fold([draft.title, draft.text || "", e.translation || "", dates(e.date), e.title ? "" : "Untitled entry"].join("\n"));
   return terms.every((t) => all.includes(t));
 }
 
@@ -98,7 +98,7 @@ function renderList() {
     const status = problems.has(e.id) ? "Not saved, open to see why" : draft ? "Unsaved changes" : !e.video ? (e.saved ? "Written, saved" : "Written, empty")
       : e.saved ? "Saved" : e.translated ? "Translated, not saved" : "Video only";
     const button = el("button", { type: "button", onclick: () => openEntry(e.id) },
-      e.title || "Untitled entry", el("span", { textContent: `${when(e.created)} · ${status}` }));
+      e.title || "Untitled entry", el("span", { textContent: `${when(e.date)} · ${status}` }));
     button.dataset.id = e.id;
     if (current && current.id === e.id) button.setAttribute("aria-current", "true");
     return el("li", {}, button);
@@ -358,7 +358,8 @@ function render(refill) {
     if (!draft) e.machine.forEach((m) => offered.delete(e.id + m.requested)); // nobody has cleared it here
   }
   fillFromMachine();
-  if (refill) { saveResult(""); $("delete-box").hidden = true; }
+  if (refill) { saveResult(""); $("delete-box").hidden = $("date-box").hidden = true; }
+  renderDate();
   $("btn-delete").disabled = running;
   if (running) $("delete-box").hidden = true;
 
@@ -418,6 +419,37 @@ function fillFromMachine() {
   $("text").value = newest.text;
   base = newest.requested;
   if (drafts.has(e.id) || e.transcript !== null) keepDraft();
+}
+
+/* The date shown for an entry. The creation time is kept beside it. */
+function renderDate() {
+  setText("entry-date", new Date(current.date).toLocaleString([], { dateStyle: "full", timeStyle: "short" }));
+  $("entry-created").hidden = current.date === current.created;
+  setText("entry-created", `Created ${when(current.created)}`);
+}
+function askDate() {
+  $("date-input").value = localMinute(current.date);
+  $("date-error").hidden = true;
+  $("btn-date-original").hidden = current.date === current.created;
+  $("date-box").hidden = false;
+  $("date-input").focus();
+}
+function localMinute(iso) {
+  const d = new Date(iso), two = (n) => String(n).padStart(2, "0");
+  return `${String(d.getFullYear()).padStart(4, "0")}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+function closeDate() {
+  $("date-box").hidden = true;
+  $("btn-date").focus();
+}
+async function saveDate(date) {
+  const id = current.id;
+  try {
+    if (date === "") throw new Error("Enter a full date and time.");
+    const entry = await take(id, () => post(`/api/entries/${id}/date`, { date }));
+    if (current && current.id === id) { update(entry); closeDate(); say("Date changed."); }
+    refreshList().catch(() => {});
+  } catch (error) { $("date-error").textContent = "✕ " + error.message; $("date-error").hidden = false; }
 }
 
 // The machine copy is read-only; this puts it in the text box, asking first if other words are there.
@@ -797,7 +829,7 @@ const dataFolder = () => (config.stand_in ? "data/stand-in" : "data");
 function askDelete() {
   if (!okToLeave()) return;
   const e = current;
-  $("delete-title").textContent = `Delete ${titleOf(e)} from ${when(e.created)}?`;
+  $("delete-title").textContent = `Delete ${titleOf(e)} from ${when(e.date)}?`;
   $("delete-what").textContent = "This removes " + (e.video ? "the video" + (e.machine.length ? `, ${e.stand_in ? "the stand-in translation" : "Sign-Speak's translation"}` : "") + " and " : "")
     + `your journal text from your entries. The entry's folder moves to ${dataFolder()}/trash, so you can bring it back${config.trash_days ? ` within ${config.trash_days} days` : ""}.`;
   $("delete-remote").hidden = !e.video;
@@ -909,10 +941,10 @@ function showTrash(state) {
   $("no-trash").hidden = state.entries.length > 0;
   $("trash").replaceChildren(...state.entries.map((e) => el("li", {},
     el("div", {}, e.title || "Untitled entry",
-      el("span", { className: "small muted", textContent: `From ${when(e.created)} · ${e.video ? "Video" : "Written, no video"}` }),
+      el("span", { className: "small muted", textContent: `From ${when(e.date)} · ${e.video ? "Video" : "Written, no video"}` }),
       el("span", { className: "small muted", textContent: (e.deleted ? `Deleted ${when(e.deleted)}` : "Deletion date not recorded")
         + (!e.remove_on ? "" : e.uploaded ? " · Not removed automatically: a copy is still recorded at Sign-Speak" : ` · To be removed on ${day(e.remove_on)}`) })),
-    el("button", { type: "button", className: "btn btn-secondary", textContent: "Restore", ariaLabel: `Restore ${titleOf(e)} from ${when(e.created)}`, onclick: (event) => restore(e, event.target) }))));
+    el("button", { type: "button", className: "btn btn-secondary", textContent: "Restore", ariaLabel: `Restore ${titleOf(e)} from ${when(e.date)}`, onclick: (event) => restore(e, event.target) }))));
 }
 
 // Words of a removed entry must not stay behind in this browser either.
@@ -1032,6 +1064,11 @@ $("video").ontimeupdate = () => document.querySelectorAll(".segments button").fo
 document.querySelectorAll(".speed").forEach((b) => { b.onclick = () => setSpeed(Number(b.dataset.speed)); });
 $("model").onchange = renderTranslateButton;
 $("btn-translate").onclick = translate;
+$("btn-date").onclick = askDate;
+$("btn-date-save").onclick = () => saveDate($("date-input").value);
+$("btn-date-original").onclick = () => saveDate(null);
+$("btn-date-cancel").onclick = closeDate;
+$("date-box").onkeydown = (e) => { if (e.key === "Escape") closeDate(); else if (e.key === "Enter" && e.target.id === "date-input") saveDate($("date-input").value); };
 $("btn-delete").onclick = askDelete;
 $("btn-trash").onclick = openTrash;
 $("btn-empty").onclick = askEmpty;

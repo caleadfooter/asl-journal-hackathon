@@ -132,6 +132,21 @@
 
           <div class="card">
             <h2><span id="step-3">3. </span>My journal entry</h2>
+            <div class="date-line">
+              <span id="entry-date"></span>
+              <button type="button" id="btn-date" class="btn btn-ghost">Change date</button>
+              <span id="entry-created" class="small muted" hidden></span>
+            </div>
+            <div id="date-box" class="result" role="group" aria-label="Change date" hidden>
+              <label for="date-input">Date and time of this entry</label>
+              <input type="datetime-local" id="date-input" min="1900-01-01T00:00" max="2100-12-31T23:59">
+              <p id="date-error" class="small" role="alert" hidden></p>
+              <div class="row">
+                <button type="button" id="btn-date-save" class="btn btn-primary">Save date</button>
+                <button type="button" id="btn-date-original" class="btn btn-secondary">Use the creation date</button>
+                <button type="button" id="btn-date-cancel" class="btn btn-ghost">Cancel</button>
+              </div>
+            </div>
             <label for="title">Title</label>
             <input type="text" id="title" maxlength="200" placeholder="Untitled entry">
             <label for="text">Write or edit your journal entry here</label>

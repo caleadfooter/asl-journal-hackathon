@@ -30,7 +30,7 @@ STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
           "/style.css": ("style.css", "text/css")}
 ENTRY_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}")
 REV = re.compile(r"[\w-]{8,64}")
-BUILD = 9  # raise together with BUILD in static/app.js when the two must match
+BUILD = 10  # raise together with BUILD in static/app.js when the two must match
 TRASH_DAYS = (0, 7, 30, 90)  # 0: never removed by itself
 MAX_VIDEO = 500 * 1024 * 1024
 MAX_JSON = 1024 * 1024
@@ -57,6 +57,11 @@ def count_words(parts, kind):
 
 def plural(n):
     return f"{n} word{'' if n == 1 else 's'}"
+
+
+def entry_date(meta):
+    """The date shown for an entry: the one the person chose, or when it was created."""
+    return meta.get("date") or meta["created"]
 
 
 def is_link(path):
@@ -220,7 +225,7 @@ class Journal:
         now = datetime.now().astimezone()
         with self.lock:
             for meta in self.list():
-                if not meta["video"] and not meta["title"] and not meta["text"] \
+                if not meta["video"] and not meta["title"] and not meta["text"] and meta["date"] == meta["created"] \
                         and abs((now - datetime.fromisoformat(meta["created"])).total_seconds()) < 3600:
                     return meta["id"]
             entry_id = now.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(4)
@@ -278,7 +283,7 @@ class Journal:
             meta = read_json(folder / "meta.json")
             text = folder / "transcript.txt"
             state = read_json(folder / "api-state.json", {})
-            return {**meta, "rev": self.rev(meta, folder), "machine": self.machine(folder), "job": self.jobs.get(entry_id),
+            return {**meta, "date": entry_date(meta), "rev": self.rev(meta, folder), "machine": self.machine(folder), "job": self.jobs.get(entry_id),
                     "uploaded": bool(state.get("file_id")),
                     # Started at Sign-Speak, result not fetched. Translating again with this model only checks it.
                     "unfinished": [m for m in MODELS if state.get("runs", {}).get(
@@ -293,10 +298,31 @@ class Journal:
             result = []
             for folder, meta in self.folders(self.entries):
                 text, machine = folder / "transcript.txt", self.machine(folder)
-                result.append({**meta, "saved": text.exists(), "translated": bool(machine),
+                result.append({**meta, "date": entry_date(meta), "saved": text.exists(), "translated": bool(machine),
                                "text": text.read_text(encoding="utf-8", errors="replace") if text.exists() else "",
                                "translation": "\n".join(m["text"] for m in machine)})
-            return result
+            # By the time on the clock, so a chosen date (no time zone) and a creation time compare.
+            return sorted(result, key=lambda e: (datetime.fromisoformat(e["date"]).replace(tzinfo=None), e["id"]), reverse=True)
+
+    def set_date(self, entry_id, value):
+        """Changes the date shown. The creation time and the folder name never change. None goes back to it."""
+        if value is not None:
+            try:
+                value = datetime.strptime(value, "%Y-%m-%dT%H:%M")
+            except (TypeError, ValueError):
+                raise Problem(400, "Enter a full date and time.") from None
+            if not 1900 <= value.year <= 2100:
+                raise Problem(400, "Choose a year from 1900 to 2100.")
+        with self.lock:
+            folder = self.folder(entry_id)
+            meta = read_json(folder / "meta.json")
+            created = datetime.fromisoformat(meta["created"]).replace(tzinfo=None, second=0, microsecond=0)
+            meta.pop("date", None)
+            if value and value != created:
+                meta["date"] = value.isoformat()
+            write_json(folder / "meta.json", meta)
+            self.write_markdown(folder)
+            return self.view(entry_id)
 
     @staticmethod
     def folders(parent):
@@ -416,7 +442,7 @@ class Journal:
         meta = read_json(folder / "meta.json")
         text = folder / "transcript.txt"
         title = meta["title"] or "Untitled entry"
-        lines = ["---", f"title: {json.dumps(title, ensure_ascii=False)}", f"created: {meta['created']}",
+        lines = ["---", f"title: {json.dumps(title, ensure_ascii=False)}", *([f"date: {meta['date']}"] if meta.get("date") else []), f"created: {meta['created']}",
                  *([f"edited: {meta['edited']}"] if meta.get("edited") else []),
                  *(["stand_in: true"] if meta["stand_in"] else []), "---", "", f"# {title}", ""]
         if meta["stand_in"] and meta["video"]:
@@ -587,7 +613,7 @@ class Journal:
                     uploaded = True  # cannot tell, so treat it as still there
                 deleted = times.get(folder.name)
                 remove = datetime.fromisoformat(deleted) + timedelta(days=days) if days and deleted else None
-                entries.append({"id": folder.name, "title": meta.get("title") or "", "created": meta["created"],
+                entries.append({"id": folder.name, "title": meta.get("title") or "", "created": meta["created"], "date": entry_date(meta),
                                 "video": meta.get("video"), "deleted": deleted, "uploaded": uploaded,
                                 "remove_on": remove.isoformat() if remove else None,
                                 "due": bool(remove and remove <= now)})
@@ -882,7 +908,7 @@ class Handler(BaseHTTPRequestHandler):
         if match := re.fullmatch(r"/api/entries/([^/]+)/video", path):
             self.reply(journal.add_video(match[1], self.rfile, self.length(MAX_VIDEO)))
             return
-        match = re.fullmatch(r"/api/entries/([^/]+)/(save|translate|delete|restore)", path)
+        match = re.fullmatch(r"/api/entries/([^/]+)/(save|translate|delete|restore|date)", path)
         if not match:
             raise Problem(404, "Not found.")
         entry_id, action = match.groups()
@@ -903,6 +929,9 @@ class Handler(BaseHTTPRequestHandler):
             if not journal.stand_in and body.get("consent") is not True:
                 raise Problem(400, "Nothing was sent: the page did not confirm that you agree. Reload the page.")
             journal.translate(entry_id, body.get("model"), body.get("check") is True, body.get("seen", 0))
+        elif action == "date":
+            self.reply(journal.set_date(entry_id, body.get("date")))
+            return
         elif action == "delete":
             self.reply(journal.delete(entry_id, body.get("at_sign_speak") is True))
             return

@@ -38,6 +38,8 @@ Sign-Speak's translation never changes. **Edit this translation** puts it in **M
 
 **Write an entry** starts an entry with a title and text only. It has no video or translation, and nothing is sent to Sign-Speak. Later you can press **Add a video** in it to record or upload one. The date, title and text stay as they are, and you can then translate the video as usual. A video cannot be replaced once it is added.
 
+**Change date**, at the top of an entry, sets the date and time it is listed and found under. The time it was created is kept, and its folder keeps its name.
+
 **Search** looks through titles, journal text, Sign-Speak's translations and dates, on your computer only. An entry matches when it has every word you type.
 
 **If a save fails**, the app says so beside **Save entry**, keeps your words in the browser, and saves them when the server is back. If the entry was changed in another window, nothing is replaced until you choose what to keep.

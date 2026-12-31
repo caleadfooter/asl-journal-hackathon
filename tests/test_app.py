@@ -649,6 +649,28 @@ class ServerTests(Base):
         self.assertEqual(self.ask("POST", f"/api/entries/{other}/video", MP4)[1]["video"], "original.mp4")
         self.assertEqual(self.ask("POST", url + "/video", MP4, Origin="http://evil.example")[0].status, 403)
 
+    def test_change_the_date(self):
+        a, b = self.written("first")["id"], self.new()
+        url, folder = f"/api/entries/{a}", self.journal.entries / a
+        created = json.loads((folder / "meta.json").read_text())["created"]
+        entry = self.ask("POST", url + "/date", {"date": "2019-03-10T02:30"})[1]  # a time some clocks skipped
+        self.assertEqual((entry["date"], entry["created"], entry["id"], entry["transcript"]), ("2019-03-10T02:30:00", created, a, "first"))
+        self.assertIn(f"date: 2019-03-10T02:30:00\ncreated: {created}\n", entry["markdown"])
+        self.assertEqual([e["id"] for e in self.ask("GET", "/api/entries")[1]], [b, a])
+        self.ask("POST", url + "/date", {"date": "2099-01-01T00:00"})
+        self.assertEqual([e["id"] for e in self.ask("GET", "/api/entries")[1]], [a, b])
+        self.assertTrue((self.journal.entries / a).is_dir())
+        self.assertEqual(self.ask("POST", url + "/save", {"title": "T", "text": "second", "base": None})[1]["date"], "2099-01-01T00:00:00")
+        for bad in ("", "2020-13-01T00:00", "2020-01-01", 5, "1899-12-31T00:00", "9999-01-01T00:00", "2020-01-01T00:00\nx: y"):
+            self.assertEqual(self.ask("POST", url + "/date", {"date": bad})[0].status, 400)
+        self.ask("POST", url + "/delete", {})
+        self.assertEqual(self.ask("GET", "/api/trash")[1]["entries"][0]["date"], "2099-01-01T00:00:00")
+        self.ask("POST", url + "/restore", {})
+        entry = self.ask("POST", url + "/date", {"date": None})[1]
+        self.assertEqual(entry["date"], created)
+        self.assertNotIn("\ndate:", entry["markdown"])
+        self.assertEqual(self.ask("POST", url + "/date", {"date": created[:16]})[1]["date"], created)
+
     def test_trash_list_is_empty_without_a_folder_and_needs_our_host(self):
         self.assertEqual(self.ask("GET", "/api/trash")[1]["entries"], [])
         self.assertEqual(self.ask("POST", "/api/trash/sweep", {})[1]["entries"], [])
