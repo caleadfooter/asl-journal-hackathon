@@ -16,7 +16,7 @@ All of it was built during the Submission Period: the Sign-Speak API client, the
 **Working prototype:**
 https://caleadfooter.github.io/asl-journal-hackathon/ replays one real, dated IRIS 5 result, with no key needed. To run the live version with your own Sign-Speak key, follow the judges' guide: https://github.com/caleadfooter/asl-journal-hackathon/blob/main/JUDGES.md. It needs only Python and a browser.
 
-**Demo video:** [YouTube or Vimeo link, public or unlisted, 3 minutes or less]
+**Demo video:** https://youtu.be/BN67f7wgH6U
 
 **How is Sign-Speak's technology integrated?** (1000 max)
 IRIS 5 turns the signed entry into the first English draft. The local server uploads the video with POST /v1/files, polls GET /v1/files/{id} until it is ready, starts POST /v1/sign/translations with an iris.5 model and an Idempotency-Key, then polls GET /v1/sign/translations/{id}. It saves the exact reply. The timed segments become clickable lines that move the video to that moment. One upload is reused, so you can compare glimpse, glance, view and gaze on the same entry. IDs are saved as they arrive, so after an interruption you can press Check translation to check the same job. GET /v1/models checks the key, and DELETE /v1/files/{id} removes the uploaded copy. The key stays in the local server and never reaches the browser.
