@@ -41,7 +41,7 @@ To look around without a key, run `python server.py --stand-in`. Every translati
 - Nothing is sent until you press Translate. Sign-Speak may keep the video and train on it permanently. Only send a video if everyone in it agrees.
 - The server listens on `127.0.0.1` only. The key stays in the server and goes only to `api.sign-speak.com`.
 - Webcam recordings have no sound. An uploaded video that has sound is sent with it.
-- Before upload, a temporary copy of an MP4 or MOV has its location, camera and date details blanked. Your original is not changed.
+- Before upload, the app makes a temporary copy and blanks descriptive metadata in the MP4, MOV or WebM file, such as location, camera and date tags. If it cannot follow the file, or finds an extra data track (some phone and action camera videos have one), it refuses and sends nothing. It does not inspect the picture, the sound or data hidden inside them. Your original is not changed, so it may still contain your location.
 - **Delete the copy at Sign-Speak** removes the uploaded file. Sign-Speak says the bytes are purged within 14 days.
 - Entries are in `data/entries/`. To delete one from your computer, delete its folder.
 
@@ -51,11 +51,11 @@ To look around without a key, run `python server.py --stand-in`. Every translati
 | - | - |
 | `GET /v1/models` | Free key check |
 | `POST /v1/files`, `GET /v1/files/{id}` | Upload once, wait until ready, reuse for every model |
-| `POST /v1/sign/translations` | Start an IRIS 5 translation, with an `Idempotency-Key` so a retry is not billed twice |
+| `POST /v1/sign/translations` | Start an IRIS 5 translation, with an `Idempotency-Key` so an unanswered request can be repeated |
 | `GET /v1/sign/translations/{id}` | Poll to completion; save the exact reply |
 | `DELETE /v1/files/{id}` | Remove the uploaded copy |
 
-IDs are saved as soon as they arrive, so a translation continues after a crash or restart. The app stops on payment and quota errors. It shows error codes, never server messages or your content.
+IDs are saved as soon as they arrive. After a crash, restart or timeout, open the entry and press Translate again with the same model; the app then normally checks the same job. If the upload is gone and no job ID was saved, it starts a new job, which may be charged. The app stops on payment and quota errors. It shows error codes, never server messages or your content.
 
 ## What is new
 

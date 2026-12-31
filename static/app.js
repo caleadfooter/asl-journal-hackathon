@@ -292,7 +292,7 @@ async function translate() {
   const id = current.id;
   $("btn-translate").disabled = true;
   try {
-    const entry = await post(`/api/entries/${id}/translate`, { model: $("model").value, consent: true });
+    const entry = await post(`/api/entries/${id}/translate`, { model: $("model").value, consent: $("consent").checked, stand_in: config.stand_in });
     if (current && current.id === id) { current = entry; render(false); }
     poll(id);
   } catch (error) { say(error.message, "rose"); renderTranslateButton(); }

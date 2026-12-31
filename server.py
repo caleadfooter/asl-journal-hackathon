@@ -209,8 +209,9 @@ class Journal:
             if (self.jobs.get(entry_id) or {}).get("state") == "running":
                 raise Problem(409, "A translation is already running for this entry.")
             self.jobs[entry_id] = {"state": "running", "model": model, "step": "starting"}
-            meta["consent"] = datetime.now().astimezone().isoformat(timespec="seconds")
-            write_json(folder / "meta.json", meta)
+            if not self.stand_in:
+                meta["consent"] = datetime.now().astimezone().isoformat(timespec="seconds")
+                write_json(folder / "meta.json", meta)
         threading.Thread(target=self._work, args=(entry_id, folder, meta["video"], model),
                          daemon=True).start()
 
@@ -401,7 +402,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise Problem(400, "The title or transcript is missing.")
             journal.save(entry_id, body["title"], body["text"])
         elif action == "translate":
-            if body.get("consent") is not True:
+            # A tab left open from the other mode must never start a translation.
+            if body.get("stand_in") is not journal.stand_in:
+                raise Problem(409, "This page is out of date. Nothing was sent. Save your text, then reload the page.")
+            if not journal.stand_in and body.get("consent") is not True:
                 raise Problem(400, "Tick the consent box first. Nothing was sent.")
             journal.translate(entry_id, body.get("model"))
         else:

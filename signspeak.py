@@ -45,25 +45,24 @@ FRIENDLY = {
     "network": "Could not reach Sign-Speak. Check the internet connection.",
     "upload_unconfirmed": "The upload was interrupted, so it is not known whether it arrived. "
                           "Trying again will upload the video again.",
-    "timeout": "Sign-Speak is still working. Try again to pick up the same job; it is not billed twice.",
+    "timeout": "Sign-Speak is still working. Press Translate again with the same model to check the same job.",
     "bad_response": "Sign-Speak sent a reply this app does not understand.",
+    "cannot_clean": "Nothing was sent. This video has data the app cannot check for location details, "
+                    "or the file is damaged. Record with the webcam instead, or export the video again.",
     "too_long": "The clip is longer than the safety limit, so no translation was started.",
 }
 
 
 class ApiError(Exception):
-    def __init__(self, code, status=None, request_id=None):
-        # Only short machine tokens are kept; server message text is dropped.
+    def __init__(self, code, status=None):
+        # Only short machine tokens are kept. Server message text and headers are dropped.
         self.code = code if re.fullmatch(r"[a-z_]{1,40}", str(code)) else "unknown_error"
         self.status = status
-        rid = str(request_id or "")
-        self.request_id = rid if re.fullmatch(r"[\w-]{1,80}", rid) else None
         super().__init__(self.friendly())
 
     def friendly(self):
         text = FRIENDLY.get(self.code, "Sign-Speak returned an error.")
         ref = [self.code] + ([f"HTTP {self.status}"] if self.status else [])
-        ref += [f"request {self.request_id}"] if self.request_id else []
         return f"{text} ({', '.join(ref)})"
 
 
@@ -117,35 +116,134 @@ def read_json(path, default=None):
 
 
 def scrub(path):
-    """Blank location, camera and date details in an MP4 or MOV, in place.
+    """Blank descriptive metadata in an MP4, MOV or WebM, in place. Use only on a copy.
 
-    Box sizes stay the same, so the picture and timing do not change. Use only
-    on a copy: webcam and phone files often carry GPS coordinates.
+    Webcam and phone files often carry GPS coordinates. Only the parts needed for
+    playback are kept; anything else is blanked at the same size, so picture and
+    timing do not change. A file that cannot be followed to its end, or that has a
+    data track, is refused. The encoded picture and sound are not inspected.
     """
     with path.open("r+b") as f:
-        def walk(start, end):
-            while start + 8 <= end:
+        size = f.seek(0, 2)
+        f.seek(0)
+        try:
+            if f.read(4) == b"\x1aE\xdf\xa3":
+                _scrub_webm(f, size)
+            else:
+                _scrub_mp4(f, 0, size, "")
+        except (struct.error, IndexError):
+            raise ApiError("cannot_clean") from None
+
+
+def _zero(f, start, end):
+    f.seek(start)
+    while start < end:
+        n = min(end - start, 1 << 20)
+        f.write(bytes(n))
+        start += n
+
+
+MP4_KEEP = {k: set(v.split()) for k, v in {
+    "": "ftyp styp moov mdat moof mfra sidx",
+    "moov": "mvhd trak mvex",
+    "trak": "tkhd mdia edts tref",
+    "mdia": "mdhd hdlr minf",
+    "minf": "vmhd smhd dinf stbl hdlr",
+    "stbl": "stsd stts ctts cslg stsc stsz stz2 stco co64 stss stps sdtp sbgp sgpd subs saiz saio",
+    "mvex": "mehd trex",
+    "moof": "mfhd traf",
+    "traf": "tfhd tfdt trun sdtp sbgp sgpd subs saiz saio",
+}.items()}
+
+
+def _scrub_mp4(f, start, end, parent):
+    while start < end:
+        f.seek(start)
+        size, kind = struct.unpack(">I4s", f.read(8))
+        head = 8
+        if size == 1:
+            size, head = struct.unpack(">Q", f.read(8))[0], 16
+        elif size == 0 and not parent:
+            size = end - start
+        if size < head or start + size > end:
+            raise ApiError("cannot_clean")
+        name, body, stop = kind.decode("latin-1"), start + head, start + size
+        if name not in MP4_KEEP[parent]:
+            f.seek(start + 4)
+            f.write(b"free")
+            _zero(f, body, stop)
+        elif name in ("mvhd", "tkhd", "mdhd"):
+            version = f.read(4)[0]
+            _zero(f, body + 4, body + (20 if version == 1 else 12))  # created, modified
+        elif name == "hdlr" and parent == "mdia":
+            if f.read(12)[8:] not in (b"vide", b"soun"):
+                raise ApiError("cannot_clean")  # timed data, which can be a GPS track
+        elif name == "stsd":
+            if size > 1 << 20 or re.search(rb"udta|uuid|meta|\xa9xyz|loci|location", f.read(size - head)):
+                raise ApiError("cannot_clean")
+        elif name in MP4_KEEP:
+            _scrub_mp4(f, body, stop, name)
+        start = stop
+
+
+SEGMENT, CLUSTER, TRACK = 0x18538067, 0x1F43B675, 0xAE
+SEGMENT_LEVEL = {0x114D9B74, 0x1549A966, 0x1654AE6B, CLUSTER, 0x1C53BB6B}
+WEBM_KEEP = {
+    0: {0x1A45DFA3, SEGMENT},
+    0x1A45DFA3: {0x4286, 0x42F7, 0x42F2, 0x42F3, 0x4282, 0x4287, 0x4285},
+    SEGMENT: SEGMENT_LEVEL,
+    0x1549A966: {0x2AD7B1, 0x4489, 0x4D80, 0x5741},  # scale, duration, two required app names
+    0x1654AE6B: {TRACK},
+    TRACK: {0xD7, 0x73C5, 0x83, 0xB9, 0x88, 0x55AA, 0x9C, 0x6DE7, 0x6DF8, 0x23E383, 0x234E7A, 0x23314F,
+            0x55EE, 0x22B59C, 0x22B59D, 0x86, 0x63A2, 0xAA, 0x56AA, 0x56BB, 0xE0, 0xE1},
+    CLUSTER: {0xE7, 0xA3, 0xA0, 0xA7, 0xAB},
+    0xA0: {0xA1, 0x9B, 0xFB, 0xFA, 0x75A2},
+}
+
+
+def _scrub_webm(f, size):
+    def number(at, end, keep_marker):
+        f.seek(at)
+        first = f.read(1)[0]
+        length = 9 - first.bit_length()
+        if length > 8 or at + length > end:
+            raise ApiError("cannot_clean")
+        value = first if keep_marker else first & (0xFF >> length)
+        for byte in f.read(length - 1):
+            value = value << 8 | byte
+        unknown = not keep_marker and value == (1 << 7 * length) - 1
+        return value, at + length, unknown
+
+    def walk(start, end, parent, open_ended=False):
+        while start < end:
+            kind, at, _ = number(start, end, True)
+            if open_ended and parent == CLUSTER and kind not in WEBM_KEEP[CLUSTER] and (
+                    kind > 0xFFFFFF):  # the next segment-level part ends this cluster
+                return start
+            length, body, unknown = number(at, end, False)
+            if unknown and kind not in (SEGMENT, CLUSTER):
+                raise ApiError("cannot_clean")
+            stop = end if unknown else body + length
+            if stop > end:
+                raise ApiError("cannot_clean")
+            if kind not in WEBM_KEEP[parent]:
+                total = stop - start
                 f.seek(start)
-                size, kind = struct.unpack(">I4s", f.read(8))
-                head = 8
-                if size == 1:
-                    size, head = struct.unpack(">Q", f.read(8))[0], 16
-                elif size == 0:
-                    size = end - start
-                if size < head or start + size > end:
-                    return
-                if kind in (b"udta", b"uuid", b"meta") and size < 1 << 24:
-                    f.seek(start + 4)
-                    f.write(b"free")
-                    f.seek(start + head)
-                    f.write(bytes(size - head))
-                elif kind in (b"mvhd", b"tkhd", b"mdhd"):
-                    version = f.read(4)[:1]
-                    f.write(bytes(16 if version == b"\1" else 8))  # created, modified
-                elif kind in (b"moov", b"trak", b"mdia"):
-                    walk(start + head, start + size)
-                start += size
-        walk(0, path.stat().st_size)
+                f.write(b"\xec" + ((1 << 56 | total - 9).to_bytes(8, "big") if total >= 9
+                                   else bytes([0x80 | total - 2])))
+                _zero(f, start + (9 if total >= 9 else 2), stop)
+            elif kind in (0x4D80, 0x5741):
+                _zero(f, body, stop)
+            elif kind == 0x83:
+                f.seek(body)
+                if int.from_bytes(f.read(length), "big") not in (1, 2):
+                    raise ApiError("cannot_clean")  # subtitles or timed data
+            elif kind in WEBM_KEEP:
+                stop = walk(body, stop, kind, unknown)
+            start = stop
+        return start
+
+    walk(0, size, 0)
 
 
 class Client:
@@ -183,11 +281,12 @@ class Client:
             code = err.get("code") if isinstance(err, dict) else None
             code = code or {429: "rate_limited", 500: "internal_error",
                             503: "overloaded"}.get(res.status, "unknown_error")
-            error = ApiError(code, res.status, res.getheader("request-id"))
+            error = ApiError(code, res.status)
             wait = res.getheader("Retry-After") or ""
             error.retry_after = min(int(wait), 60) if wait.isdigit() else 0
             raise error
-        if not isinstance(obj, dict):
+        # Never save, show or reuse a reply that echoes the key.
+        if not isinstance(obj, dict) or self._key.encode() in raw:
             raise ApiError("bad_response", res.status)
         return obj, raw
 
@@ -211,8 +310,7 @@ class Client:
         with tempfile.TemporaryDirectory(prefix="asl-journal-") as folder:
             copy = Path(folder) / ("clip" + path.suffix.lower())
             shutil.copyfile(path, copy)
-            if copy.suffix != ".webm":
-                scrub(copy)
+            scrub(copy)  # raises, before anything is sent, if it cannot be cleaned
             return self._send_file(copy)
 
     def _send_file(self, path):
@@ -253,8 +351,9 @@ class Client:
                   max_seconds=None):
         """Upload once, translate once per model, save the exact reply bytes.
 
-        IDs and the idempotency key are saved before they are needed, so running
-        this again after a crash or timeout resumes the same job.
+        IDs and the idempotency key are saved as they become known, so running this
+        again with the same model normally checks the same job. If the upload is gone
+        and no job ID was saved, a new job is started.
         """
         if model not in MODELS:
             raise ApiError("invalid_model")

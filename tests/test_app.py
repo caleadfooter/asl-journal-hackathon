@@ -16,9 +16,28 @@ import server  # noqa: E402
 import signspeak  # noqa: E402
 
 KEY = "s8k_pk_FAKE_test_key_0000"
-MP4 = b"\0\0\0\x18ftypisom" + b"A" * 5000
-MOV = b"\0\0\0\x14ftypqt  " + b"C" * 500
-WEBM = b"\x1aE\xdf\xa3\x01\0\0\0\0\0\0\x1fB\x82\x84webm" + b"B" * 5000
+def box(kind, data, wide=False):
+    size = len(data) + (16 if wide else 8)
+    return (b"\0\0\0\1" + kind + size.to_bytes(8, "big") if wide else size.to_bytes(4, "big") + kind) + data
+
+
+def ebml(kind, data, unknown=False):
+    return kind + (b"\x01" + b"\xff" * 7 if unknown else (1 << 56 | len(data)).to_bytes(8, "big")) + data
+
+
+def track(handler):
+    return box(b"trak", box(b"mdia", box(b"hdlr", b"\0" * 8 + handler + b"\0" * 13)))
+
+
+def webm(segment, **kw):
+    return ebml(b"\x1aE\xdf\xa3", b"\x42\x82\x84webm") + ebml(b"\x18\x53\x80\x67", segment, **kw)
+
+
+INFO, TRACKS, CLUSTER, TAGS = b"\x15I\xa9f", b"\x16T\xaek", b"\x1f\x43\xb6\x75", b"\x12T\xc3g"
+FTYP = box(b"ftyp", b"isom" + b"\0" * 12)
+MP4 = FTYP + box(b"mdat", b"A" * 5000)
+MOV = box(b"ftyp", b"qt  " + b"\0" * 12) + box(b"mdat", b"C" * 500)
+WEBM = webm(ebml(CLUSTER, ebml(b"\xa3", b"B" * 5000)))
 
 
 class FakeApi(BaseHTTPRequestHandler):
@@ -36,7 +55,7 @@ class FakeApi(BaseHTTPRequestHandler):
 
     def fail(self, status, code):
         self.send(status, {"error": {"type": "x", "code": code, "message": f"SECRET {KEY}"}},
-                  {"request-id": "req_1"})
+                  {"request-id": self.server.request_id})
 
     def do_POST(self):
         api = self.server
@@ -62,12 +81,12 @@ class FakeApi(BaseHTTPRequestHandler):
             if name not in api.uploads:
                 return self.fail(404, "not_found")
             return self.send(200, {"id": name, "status": api.file_status, "duration_sec": 12,
-                                   "error": {"code": "unsupported_media", "message": KEY}})
+                                   "error": {"code": "unsupported_media", "message": "SECRET"}})
         req = api.jobs[name]
         if api.job_error:
             return self.send(200, {"id": name, "status": "failed",
-                                   "error": {"code": api.job_error, "message": KEY}})
-        marker = "video A" if b"A" * 50 in api.uploads[req["input"]["file_id"]] else "video B"
+                                   "error": {"code": api.job_error, "message": "SECRET"}})
+        marker = api.marker or "video A" if b"A" * 50 in api.uploads[req["input"]["file_id"]] else "video B"
         self.send(200, {"id": name, "status": "completed", "model": req["model"] + "-2026", "text": marker,
                         "completed_at": 1798700000, "usage": {"input_seconds": 12},
                         "segments": [{"id": "seg_1", "start": 0, "end": 1, "text": marker}]})
@@ -81,7 +100,8 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.api = ThreadingHTTPServer(("127.0.0.1", 0), FakeApi)
         for name, value in dict(log=[], uploads={}, by_idem={}, jobs={}, upload_error=None, create_errors=[],
-                                file_status="ready", job_error=None).items():
+                                file_status="ready", job_error=None, request_id="req_1",
+                                marker=None).items():
             setattr(self.api, name, value)
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
@@ -170,18 +190,57 @@ class ClientTests(Base):
         self.run_model("iris.5.glance")
         self.assertEqual(len(self.posts("/v1/files")), 2)
 
-    def test_location_is_not_uploaded(self):
-        box = lambda kind, data: (8 + len(data)).to_bytes(4, "big") + kind + data  # noqa: E731
-        clip = MP4[:24].ljust(24, b"\0") + box(b"moov", box(b"mvhd", b"\0" * 4 + b"DATEDATE" + b"k" * 8)
-                                              + box(b"udta", b"GPS+33.5")) + box(b"mdat", b"A" * 99)
+    def cleaned(self, clip):
+        """What the fake API received for this clip."""
+        self.api.log.clear()
         self.video.write_bytes(clip)
-        self.run_model()
+        self.client().upload(self.video)
         (_, _, body), = self.posts("/v1/files")
+        self.assertEqual(self.video.read_bytes(), clip)  # the original is untouched
         self.assertNotIn(b"GPS", body)
         self.assertNotIn(b"DATE", body)
-        self.assertIn(b"k" * 8, body)
-        self.assertIn(box(b"mdat", b"A" * 99), body)
-        self.assertEqual(self.video.read_bytes(), clip)  # the original is untouched
+        return body
+
+    def test_mp4_metadata_is_not_uploaded(self):
+        big = b"GPS+33.5" + b"x" * (17 << 20)  # larger than the old 16 MiB limit
+        media = box(b"mdat", b"A" * 99)
+        for tag in (box(b"udta", b"GPS+33.5"), box(b"udta", big), box(b"meta", b"GPS", wide=True),
+                    box(b"free", b"GPS"), box(b"new!", b"GPS")):
+            head = box(b"mvhd", b"\0" * 4 + b"DATEDATE" + b"k" * 8)
+            body = self.cleaned(FTYP + tag + box(b"moov", head + track(b"vide") + tag) + media + tag)
+            self.assertIn(media, body)
+            self.assertIn(b"k" * 8, body)
+
+    def test_webm_metadata_is_not_uploaded(self):
+        tag = ebml(TAGS, b"LOCATION GPS+33.5")
+        video = ebml(TRACKS, ebml(b"\xae", b"\x83\x81\x01" + ebml(b"\x53\x6e", b"GPS name")))
+        info = ebml(INFO, ebml(b"\x57\x41", b"GPS app") + ebml(b"\x7b\xa9", b"GPS title") + b"\x44\x61\x84DATE")
+        block = ebml(b"\xa3", b"B" * 99)
+        for live in (False, True):  # browsers record with unknown sizes
+            segment = info + video + ebml(CLUSTER, block, live) + tag + ebml(CLUSTER, block, live) + tag
+            self.assertEqual(self.cleaned(webm(segment, unknown=live)).count(block), 2)
+
+    def test_what_cannot_be_cleaned_is_not_sent(self):
+        bad = [FTYP + box(b"moov", track(b"meta")) + box(b"mdat", b"GPS"),  # timed GPS track
+               FTYP + box(b"moov", box(b"udta", b"GPS"))[:-2],  # cut off
+               FTYP + b"\0\0\0\x04moov",
+               webm(ebml(TRACKS, ebml(b"\xae", b"\x83\x81\x21"))),  # timed data track
+               webm(ebml(TAGS, b"GPS"))[:-2], webm(ebml(TAGS, b"GPS", unknown=True)),
+               b"something else entirely"]
+        for clip in bad:
+            self.video.write_bytes(clip)
+            self.assertCode("cannot_clean")
+        self.assertEqual(self.api.log, [])
+
+    def test_echoed_key_is_dropped(self):
+        self.api.request_id = KEY
+        self.api.create_errors = [(402, "insufficient_credits")]
+        self.assertCode("insufficient_credits")  # also checks that the key is absent
+        self.api.create_errors = [(400, KEY)]
+        self.assertCode("unknown_error")
+        with mock.patch.object(self.api, "marker", KEY):
+            self.assertCode("bad_response")
+        self.assertFalse((self.dir / "iris.5.glimpse.json").exists())
 
     def test_malformed_key_is_not_echoed(self):
         with mock.patch.dict("os.environ", {"SIGN_SPEAK_API_KEY": "s8k_pk_bad\nvalue"}):
@@ -226,7 +285,8 @@ class ServerTests(Base):
         self.fail("job did not finish")
 
     def translate(self, entry_id, model="iris.5.glance"):
-        return self.ask("POST", f"/api/entries/{entry_id}/translate", {"model": model, "consent": True})[0]
+        return self.ask("POST", f"/api/entries/{entry_id}/translate", {"model": model, "consent": True,
+                                                                  "stand_in": self.app.journal.stand_in})[0]
 
     def test_foreign_host_and_origin(self):
         self.assertEqual(self.ask("GET", "/api/entries", Host="evil.example")[0].status, 403)
@@ -255,10 +315,26 @@ class ServerTests(Base):
         self.assertEqual(self.ask("GET", url, Range="bytes=999999-")[0].status, 416)
         self.assertEqual(self.ask("GET", url)[1], MP4)
 
-    def test_consent_required(self):
+    def test_consent_and_matching_mode_required(self):
         entry_id = self.new()
-        res, _ = self.ask("POST", f"/api/entries/{entry_id}/translate", {"model": "iris.5.glance"})
-        self.assertEqual((res.status, self.api.log), (400, []))
+        for body, status in (({"consent": True}, 409), ({"consent": True, "stand_in": True}, 409),
+                             ({"consent": True, "stand_in": 0}, 409), ({"stand_in": False}, 400),
+                             ({"consent": False, "stand_in": False}, 400), ({"consent": 1, "stand_in": False}, 400)):
+            res, _ = self.ask("POST", f"/api/entries/{entry_id}/translate", {"model": "iris.5.glance", **body})
+            self.assertEqual((res.status, self.api.log), (status, []))
+        self.assertIsNone(self.ask("GET", f"/api/entries/{entry_id}")[1]["job"])
+
+    def test_page_sends_the_real_checkbox(self):
+        script = (server.ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('consent: $("consent").checked, stand_in: config.stand_in', script)
+        self.assertNotIn("consent: true", script)
+
+    def test_echoed_key_never_reaches_the_browser(self):
+        self.api.request_id = KEY
+        self.api.create_errors = [(402, "insufficient_credits")]
+        entry_id = self.new()
+        self.translate(entry_id)
+        self.assertIn("no credits", self.finish(entry_id)["job"]["error"])  # ask() checks every reply for the key
 
     def test_edit_leaves_machine_text_untouched(self):
         entry_id = self.new()
