@@ -21,7 +21,17 @@
   <p id="old-server" class="banner amber" hidden><strong>The app was updated, but the server is still the old one.</strong> Save your text. Then press Ctrl+C in the server's terminal, run <code>python server.py</code> again, and reload this page.</p>
   <p id="message" class="banner" role="status" hidden></p>
 
-  <div class="layout">
+  <main id="lock-screen" class="card" aria-labelledby="lock-title" hidden>
+    <h1 id="lock-title">Your journal is locked</h1>
+    <label for="unlock-password">Password</label>
+    <input type="password" id="unlock-password" autocomplete="current-password" maxlength="200">
+    <p id="unlock-error" class="small" role="alert" hidden></p>
+    <div class="row"><button type="button" id="btn-unlock" class="btn btn-primary">Unlock</button></div>
+    <details><summary>Forgotten password</summary>
+      <p class="small">Stop the app, delete the file <code id="lock-file"></code> in the app's folder, then start the app again. Your entries stay.</p></details>
+  </main>
+
+  <div id="app" class="layout">
     <nav class="card sidebar" aria-labelledby="entries-title">
       <h2 id="entries-title">Entries</h2>
       <div id="search-box" role="search" hidden>
@@ -37,6 +47,7 @@
       <button type="button" id="btn-tags" class="btn btn-ghost">Tags</button>
       <button type="button" id="btn-export-all" class="btn btn-ghost">Export or print</button>
       <button type="button" id="btn-trash" class="btn btn-ghost">Deleted entries</button>
+      <button type="button" id="btn-settings" class="btn btn-ghost">Settings</button>
     </nav>
 
     <main id="main" tabindex="-1">
@@ -111,6 +122,32 @@
         <p>Choose a tag to see its entries. Add tags inside an entry.</p>
         <ul id="all-tags" class="tags"></ul>
         <p id="no-tags" class="muted" hidden>No tags yet. Open an entry and add one, such as “family” or “travel”.</p>
+      </section>
+
+      <section id="settings-view" class="card" aria-labelledby="settings-title" hidden>
+        <h1 id="settings-title">Settings</h1>
+        <h2 id="password-title">Password lock <span id="password-state" class="badge"></span></h2>
+        <p>A password hides your journal in this app. After you lock it, or restart the app, the password is needed again.</p>
+        <p class="notice"><strong>It locks the app only.</strong> The files in the data folder are not encrypted. Anyone who can use this computer can still open them there.</p>
+        <div id="lock-row" class="row"><button type="button" id="btn-lock" class="btn btn-primary">Lock now</button></div>
+        <div id="password-form" class="narrow">
+          <h3 id="password-form-title"></h3>
+          <div id="current-row"><label for="password-current">Current password</label>
+            <input type="password" id="password-current" autocomplete="current-password" maxlength="200"></div>
+          <label for="password-new">New password (at least 8 characters)</label>
+          <input type="password" id="password-new" autocomplete="new-password" maxlength="200">
+          <label for="password-again">New password again</label>
+          <input type="password" id="password-again" autocomplete="new-password" maxlength="200">
+          <div class="row"><button type="button" id="btn-password-set" class="btn btn-primary"></button></div>
+        </div>
+        <div id="password-remove" class="narrow">
+          <h3>Turn the lock off</h3>
+          <label for="password-off">Current password</label>
+          <input type="password" id="password-off" autocomplete="current-password" maxlength="200">
+          <div class="row"><button type="button" id="btn-password-off" class="btn btn-secondary">Remove the password</button></div>
+        </div>
+        <div id="password-result" class="banner" role="status" hidden></div>
+        <p class="small muted">Only a scrambled form of the password (a salted scrypt hash) is saved, so nobody can look it up. If you forget it: stop the app, delete <code id="settings-lock-file"></code> in the app's folder, then start the app again. Your entries stay.</p>
       </section>
 
       <section id="export-view" class="card" aria-labelledby="export-title" hidden>

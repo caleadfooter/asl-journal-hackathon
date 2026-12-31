@@ -760,6 +760,101 @@ class ServerTests(Base):
             tag(b, add=f"t{n}")
         self.assertEqual(tag(b, add="one more")[0].status, 400)
 
+    def test_password_lock(self):
+        self.addCleanup(setattr, server.Lock, "COST", server.Lock.COST)
+        server.Lock.COST = {"n": 1 << 10, "r": 8, "p": 1}  # quicker for tests
+        written, video = self.written()["id"], self.new()
+        gone = self.trashed()
+        ready = self.ask("POST", "/api/export", {"ids": None, "kind": "text"})[1]["token"]
+        self.assertFalse(self.ask("GET", "/api/config")[1]["password"])  # off by default
+        self.assertFalse(self.journal.password.path.exists())
+        for bad in ("short", "", None, 12345678, "x" * 201):
+            self.assertEqual(self.ask("POST", "/api/password", {"new": bad})[0].status, 400)
+        secret = "correct h\u00f6rse"
+        res = self.ask("POST", "/api/password", {"new": secret})[0]
+        cookie = res.getheader("Set-Cookie")
+        self.assertRegex(cookie, r"^asl_journal_\d+=[\w-]{43}; Path=/; HttpOnly; SameSite=Strict$")
+        mine = {"Cookie": cookie.split(";")[0]}
+        stored = b"".join(p.read_bytes() for p in (self.dir / "data").rglob("*") if p.is_file())
+        for spelled in (secret, "correct h\\u00f6rse"):
+            self.assertNotIn(spelled.encode("utf-8"), stored)
+        self.assertEqual(set(json.loads(self.journal.password.path.read_text())), {"kind", "salt", "hash", "n", "r", "p"})
+
+        def every(headers):
+            """The status of every kind of request that touches the journal."""
+            e = f"/api/entries/{written}"
+            return [self.ask(m, p, b, **headers)[0].status for m, p, b in (
+                ("GET", "/api/entries", None), ("GET", e, None), ("GET", f"/video/{video}", None), ("GET", "/api/trash", None),
+                ("GET", "/export/" + ready, None), ("GET", "/nothing", None), ("POST", "/api/entries", MP4), ("POST", "/api/written-entries", {}),
+                ("POST", "/api/export", {"ids": None, "kind": "complete"}), ("POST", "/api/export/text", {"ids": None}),
+                ("POST", "/api/trash/sweep", {}), ("POST", "/api/trash/days", {"days": 7, "confirmed": []}), ("POST", "/api/trash/empty", {"listed": []}),
+                ("POST", e + "/save", {"title": "", "text": "x", "parents": [], "rev": "rev-00001"}), ("POST", e + "/translate", {}),
+                ("POST", e + "/video", MP4), ("POST", e + "/delete", {}), ("POST", f"/api/entries/{gone}/restore", {}),
+                ("POST", e + "/date", {"date": None}), ("POST", e + "/tags", {"add": "x"}),
+                ("POST", "/api/lock", {}), ("POST", "/api/password", {"new": "another password"}))]
+        for headers in ({}, {"Cookie": "asl_journal_1=x"}, {"Cookie": mine["Cookie"][:-1] + "~"}, {"Cookie": mine["Cookie"].split("=")[0] + "="}):
+            self.assertEqual(set(every(headers)), {423})
+        self.assertEqual(self.ask("GET", "/api/config")[1], {"stand_in": False, "build": server.BUILD, "locked": True})
+        self.assertEqual(self.ask("GET", "/")[0].status, 200)
+        self.assertEqual(self.ask("GET", "/api/entries", **mine)[0].status, 200)
+        self.assertEqual(self.ask("GET", f"/video/{video}", **mine)[0].status, 200)
+        # Change and remove need the current password, also from an unlocked window.
+        self.assertEqual(self.ask("POST", "/api/password", {"new": "new password 1"}, **mine)[0].status, 400)
+        self.assertEqual(self.ask("POST", "/api/password", {"new": "new password 1", "current": "wrong"}, **mine)[0].status, 403)
+        self.assertEqual(self.ask("POST", "/api/password", {"remove": True, "current": "wrong"}, **mine)[0].status, 403)
+        res = self.ask("POST", "/api/password", {"new": "new password 1", "current": secret}, **mine)[0]
+        self.assertEqual(self.ask("GET", "/api/entries", **mine)[0].status, 423)  # other windows unlock again
+        mine = {"Cookie": res.getheader("Set-Cookie").split(";")[0]}
+        self.assertEqual(self.ask("POST", "/api/lock", {}, **mine)[0].status, 200)
+        self.assertEqual(self.ask("GET", "/api/entries", **mine)[0].status, 423)
+        self.assertEqual(self.ask("POST", "/api/unlock", {"password": "new password 1"}, Origin="http://evil.example")[0].status, 403)
+        mine = {"Cookie": self.ask("POST", "/api/unlock", {"password": "new password 1"})[0].getheader("Set-Cookie").split(";")[0]}
+        self.assertEqual(self.ask("GET", "/api/entries", **mine)[0].status, 200)
+        self.app.journal = self.journal = server.Journal(self.dir / "data", self.client)  # a restart locks
+        self.assertEqual(self.ask("GET", "/api/entries", **mine)[0].status, 423)
+        mine = {"Cookie": self.ask("POST", "/api/unlock", {"password": "new password 1"})[0].getheader("Set-Cookie").split(";")[0]}
+        self.assertEqual(self.ask("POST", "/api/password", {"remove": True, "current": "new password 1"}, **mine)[0].status, 200)
+        self.assertFalse(self.journal.password.path.exists())
+        self.assertEqual(self.ask("GET", "/api/entries")[0].status, 200)
+
+    def test_wrong_passwords_have_to_wait(self):
+        self.addCleanup(setattr, server.Lock, "COST", server.Lock.COST)
+        server.Lock.COST = {"n": 1 << 10, "r": 8, "p": 1}
+        self.ask("POST", "/api/password", {"new": "the password"})
+        now = [1000.0]
+        with mock.patch.object(server.time, "monotonic", lambda: now[0]):
+            lock = self.journal.password
+
+            def guess(p):
+                try:
+                    lock.unlock(p)
+                except server.Problem as error:
+                    return error.status
+                return 200
+            self.assertEqual([guess("no"), guess("no"), guess("no")], [403] * 3)
+            self.assertEqual(guess("the password"), 429)  # even the right one waits
+            now[0] += 5.1
+            self.assertEqual((guess("no"), guess("no")), (403, 429))
+            now[0] += 5.1
+            self.assertEqual(guess("the password"), 429)  # the wait doubles
+            now[0] += 5
+            self.assertEqual(guess("the password"), 200)
+            self.assertEqual((guess("no"), guess("no"), guess("the password")), (403, 403, 200))  # and starts over
+            for _ in range(12):
+                guess("no")
+                now[0] += 301
+            self.assertEqual(guess("the password"), 200)
+
+    def test_a_damaged_password_file_stays_locked(self):
+        for damaged in ("", "{}", "null", "[]", '{"salt": "00", "hash": "00", "n": 2, "r": 8, "p": 1}'):
+            self.journal.password.path.write_text(damaged)
+            self.app.journal = server.Journal(self.dir / "data", self.client)
+            self.assertEqual(self.ask("GET", "/api/entries")[0].status, 423, damaged)
+            self.assertEqual(self.ask("POST", "/api/unlock", {"password": "x"})[0].status, 409)
+        self.journal.password.path.unlink()  # how a forgotten password is reset
+        self.app.journal = server.Journal(self.dir / "data", self.client)
+        self.assertEqual(self.ask("GET", "/api/entries")[0].status, 200)
+
     def test_trash_list_is_empty_without_a_folder_and_needs_our_host(self):
         self.assertEqual(self.ask("GET", "/api/trash")[1]["entries"], [])
         self.assertEqual(self.ask("POST", "/api/trash/sweep", {})[1]["entries"], [])

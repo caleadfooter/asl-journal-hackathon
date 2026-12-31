@@ -87,6 +87,7 @@ Our clips were short (32 and 40 seconds), so we did not test the long-video clai
 - **Calendar** shows your entries by month. Choose a day to see its entries.
 - **Tags**: add them inside an entry, then choose one under **Tags** to see only those entries.
 - **Export or print** gives you the text only, or complete data with the videos. It can also print the text.
+- **Settings** has an optional password lock, off by default. It locks the app only: the files on the computer are not encrypted.
 - **Deleted entries**, under the list, shows what you deleted. **Restore** brings an entry back. **Empty trash** removes them for good, after asking. Automatic removal after 7, 30 or 90 days is off until you choose it.
 
 To delete an entry, open it and press **Delete entry** under your journal text. The app asks first and moves the entry to `data/trash/`. **Undo** brings it back.

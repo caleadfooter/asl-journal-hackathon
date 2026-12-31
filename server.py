@@ -7,6 +7,7 @@ import argparse
 import difflib
 import filecmp
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -17,6 +18,7 @@ import stat
 import sys
 import threading
 import time
+import unicodedata
 import zipfile
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,7 +33,7 @@ STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
           "/style.css": ("style.css", "text/css")}
 ENTRY_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}")
 REV = re.compile(r"[\w-]{8,64}")
-BUILD = 12  # raise together with BUILD in static/app.js when the two must match
+BUILD = 13  # raise together with BUILD in static/app.js when the two must match
 TRASH_DAYS = (0, 7, 30, 90)  # 0: never removed by itself
 MAX_VIDEO = 500 * 1024 * 1024
 MAX_JSON = 1024 * 1024
@@ -130,6 +132,109 @@ class StandInClient:
         pass
 
 
+class Lock:
+    """An optional password for the app. It hides the journal in the browser; the files stay as they are.
+
+    Only a salted scrypt hash is stored, in lock.json. Who has unlocked is kept in memory, so a restart locks.
+    """
+    COST = {"n": 1 << 15, "r": 8, "p": 1}
+
+    def __init__(self, path):
+        self.path = path
+        self.guard = threading.Lock()  # one guess at a time, so guesses cannot run side by side
+        self.sessions, self.wrong, self.wait_until = set(), 0, 0.0
+        self.broken, self.record = False, None
+        try:
+            if os.path.lexists(path):
+                self.record = json.loads(path.read_text(encoding="utf-8"))
+                self.check_record(self.record)
+        except (OSError, ValueError, TypeError, KeyError):
+            self.broken = True  # stay locked: a damaged file must not open the journal
+
+    @staticmethod
+    def check_record(record):
+        if len(bytes.fromhex(record["salt"])) < 16 or len(bytes.fromhex(record["hash"])) != 32 \
+                or not all(type(record[k]) is int for k in "nrp"):
+            raise ValueError
+
+    @property
+    def on(self):
+        return self.broken or self.record is not None
+
+    def opened(self, token):
+        return not self.on or any(hmac.compare_digest(token.encode(), s.encode()) for s in list(self.sessions))
+
+    @staticmethod
+    def digest(password, record):
+        words = unicodedata.normalize("NFC", password).encode("utf-8", "surrogatepass")
+        return hashlib.scrypt(words, salt=bytes.fromhex(record["salt"]), n=record["n"], r=record["r"], p=record["p"],
+                              maxmem=1 << 28, dklen=32)
+
+    def check(self, password):
+        """Raises unless the password is right. After three wrong ones, each further try has to wait longer."""
+        if self.broken:
+            raise Problem(409, "The password file is damaged, so the journal stays locked. See “Forgotten password” in the README.")
+        if not isinstance(password, str) or not password or len(password) > 200:
+            raise Problem(400, "Enter the password.")
+        wait = self.wait_until - time.monotonic()
+        if wait > 0:
+            raise Problem(429, f"Too many wrong tries. Wait {int(wait) + 1} seconds, then try again.")
+        if hmac.compare_digest(self.digest(password, self.record), bytes.fromhex(self.record["hash"])):
+            self.wrong = 0
+            return
+        self.wrong += 1
+        if self.wrong >= 3:
+            wait = min(300, 5 * 2 ** (self.wrong - 3))
+            self.wait_until = time.monotonic() + wait
+            raise Problem(403, f"That is not the password. Wait {wait} seconds before you try again.")
+        raise Problem(403, "That is not the password.")
+
+    def session(self):
+        token = secrets.token_urlsafe(32)
+        self.sessions.add(token)
+        return token
+
+    def unlock(self, password):
+        with self.guard:
+            if not self.on:
+                raise Problem(409, "No password is set. Reload the page.")
+            self.check(password)
+            return self.session()
+
+    def set(self, new, current=None):
+        """Turns the lock on, or changes the password. Every other window has to unlock again."""
+        with self.guard:
+            if self.on:
+                self.check(current)
+            if not isinstance(new, str) or len(new) < 8:
+                raise Problem(400, "Use at least 8 characters.")
+            if len(new) > 200:
+                raise Problem(400, "Use at most 200 characters.")
+            if not hasattr(hashlib, "scrypt"):
+                raise Problem(501, "This copy of Python cannot store a password safely, so none was set. Use Python from python.org.")
+            record = {"kind": "scrypt", "salt": secrets.token_hex(16), **self.COST}
+            record["hash"] = self.digest(new, record).hex()
+            write_json(self.path, record)
+            self.record = record
+            self.sessions.clear()
+            return self.session()
+
+    def remove(self, current):
+        with self.guard:
+            if not self.on:
+                raise Problem(409, "No password is set. Reload the page.")
+            self.check(current)
+            self.path.unlink(missing_ok=True)
+            self.record = None
+            self.sessions.clear()
+
+    def lock_now(self):
+        with self.guard:
+            if not self.on:
+                raise Problem(409, "Set a password first.")
+            self.sessions.clear()
+
+
 class Problem(Exception):
     def __init__(self, status, message):
         super().__init__(message)
@@ -144,6 +249,7 @@ class Journal:
         self.entries.mkdir(parents=True, exist_ok=True)
         self.trash = Path(data) / "trash"
         self.settings = Path(data) / "settings.json"
+        self.password = Lock(Path(data) / "lock.json")
         self.outbox = Path(data) / "export-temp"
         self.exports, self.exporting = {}, False  # token -> file name
         self.busy = set()  # entries being removed for good
@@ -943,7 +1049,12 @@ class Handler(BaseHTTPRequestHandler):
     def handle_safely(self, action, needs_origin):
         try:
             self.guard(needs_origin)
-            action(urlsplit(self.path).path)
+            path = urlsplit(self.path).path
+            # While locked, everything is refused except the empty page, its settings and the unlock request.
+            if not self.server.journal.password.opened(self.session()) and path not in STATIC \
+                    and (self.command, path) not in (("GET", "/api/config"), ("POST", "/api/unlock")):
+                raise Problem(423, "The journal is locked.")
+            action(path)
         except Problem as problem:
             self.reply({"error": str(problem)}, problem.status)
             if self.command == "POST":
@@ -954,6 +1065,26 @@ class Handler(BaseHTTPRequestHandler):
             pass
         except Exception as error:
             self.reply({"error": f"Something went wrong ({type(error).__name__})."}, 500)
+
+    def cookie(self):
+        return f"asl_journal_{self.server.server_address[1]}"
+
+    def session(self):
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == self.cookie():
+                return value
+        return ""
+
+    def reply_session(self, token):
+        """Page scripts cannot read this cookie, and other sites cannot use it."""
+        body = b"{}"
+        self.send_response(200)
+        self.send_header("Set-Cookie", f"{self.cookie()}={token}; Path=/; HttpOnly; SameSite=Strict" + ("" if token else "; Max-Age=0"))
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def finish_refusal(self):
         """Closing with unread upload data makes Windows drop the reply, so read it out briefly."""
@@ -978,6 +1109,8 @@ class Handler(BaseHTTPRequestHandler):
         if path in STATIC:
             name, kind = STATIC[path]
             self.send_bytes((ROOT / "static" / name).read_bytes(), kind)
+        elif path == "/api/config" and not journal.password.opened(self.session()):
+            self.reply({"stand_in": journal.stand_in, "build": BUILD, "locked": True})
         elif path == "/api/config":
             key = False
             if not journal.stand_in:
@@ -986,7 +1119,8 @@ class Handler(BaseHTTPRequestHandler):
                 except ApiError:
                     pass
             self.reply({"stand_in": journal.stand_in, "key": key, "models": MODELS, "max_video": MAX_VIDEO,
-                        "build": BUILD, "trash_days": journal.days()})
+                        "build": BUILD, "trash_days": journal.days(),
+                        "password": journal.password.on})
         elif path == "/api/entries":
             self.reply(journal.list())
         elif path == "/api/trash":
@@ -1073,6 +1207,23 @@ class Handler(BaseHTTPRequestHandler):
         journal = self.server.journal
         if path == "/api/entries":
             self.reply(journal.view(journal.create(self.rfile, self.length(MAX_VIDEO))), 201)
+            return
+        if path == "/api/unlock":
+            self.reply_session(journal.password.unlock(self.body().get("password")))
+            return
+        if path == "/api/lock":
+            self.body()
+            journal.password.lock_now()
+            journal.clear_exports()
+            self.reply_session("")
+            return
+        if path == "/api/password":
+            body = self.body()
+            if body.get("remove") is True:
+                journal.password.remove(body.get("current"))
+                self.reply_session("")
+            else:
+                self.reply_session(journal.password.set(body.get("new"), body.get("current")))
             return
         if path == "/api/export/text":
             self.reply(journal.text_entries(self.body().get("ids")))

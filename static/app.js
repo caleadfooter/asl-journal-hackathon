@@ -1,6 +1,6 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const BUILD = 12; // must match server.py
+const BUILD = 13; // must match server.py
 const drafts = new Map(); // entry id -> words not saved yet: { title, text, base, parents }
 const polling = new Set();
 const arrived = new Set(); // entries whose translation finished while this page was open
@@ -26,6 +26,7 @@ async function api(path, options) {
   let res;
   try { res = await fetch(path, options); } catch { throw Object.assign(new Error("The journal server is not running. Start it, then try again."), { status: 0 }); }
   const data = await res.json().catch(() => ({}));
+  if (res.status === 423) showLock();
   if (!res.ok) throw Object.assign(new Error(data.error || "Something went wrong."), { status: res.status });
   return data;
 }
@@ -238,7 +239,7 @@ function okToLeave() {
 }
 function view(name) {
   if (name === "new-view") $("new-view").insertBefore($("recorder"), $("write-row"));
-  for (const id of ["new-view", "entry-view", "trash-view", "export-view", "calendar-view", "tags-view"]) $(id).hidden = id !== name;
+  for (const id of ["new-view", "entry-view", "trash-view", "export-view", "calendar-view", "tags-view", "settings-view"]) $(id).hidden = id !== name;
 }
 function newEntry() {
   if (!okToLeave()) return;
@@ -725,7 +726,8 @@ async function send(id) {
     if (error.status === 412) {
       problem.theirs = await api("/api/entries/" + id).catch(() => null);
       problem.text = "✕ Not saved. This entry was changed in another window or outside the app. Nothing was replaced. Choose what to keep below.";
-    } else if (error.status === 404) problem.text = "✕ Not saved. This entry was deleted or moved. Your words are kept in this browser. Restore the entry from Deleted entries to save them.";
+    } else if (error.status === 423) problem.text = "✕ Not saved. The journal is locked. Your words are kept in this browser and saved when you unlock it.";
+    else if (error.status === 404) problem.text = "✕ Not saved. This entry was deleted or moved. Your words are kept in this browser. Restore the entry from Deleted entries to save them.";
     if (!error.status || error.status >= 500 || (error.status === 412 && !problem.theirs)) saveSoon(id, RETRY_AFTER);
   }
   saving.delete(id);
@@ -1057,6 +1059,78 @@ function openPage(name) {
   return true;
 }
 
+/* ---------- Password lock: the server refuses everything while locked; this covers the page ---------- */
+const others = "BroadcastChannel" in window ? new BroadcastChannel("asl-journal-lock") : null; // this journal's other windows
+if (others) others.onmessage = () => showLock();
+const lockFile = () => `${dataFolder()}/lock.json`;
+
+function showLock() {
+  if (!$("lock-screen").hidden) return;
+  // Nothing here is unsaved: load an empty page, so no words stay in it.
+  if (!config.locked && !drafts.size && !pending && !recording() && !sending) { config.locked = true; return location.reload(); }
+  config.locked = true;
+  $("app").hidden = $("btn-new").hidden = $("message").hidden = true;
+  $("video").pause();
+  $("lock-file").textContent = lockFile();
+  $("lock-screen").hidden = false;
+  $("unlock-password").focus();
+}
+async function unlock() {
+  const password = $("unlock-password").value;
+  if (!password || $("btn-unlock").disabled) return;
+  $("btn-unlock").disabled = true;
+  $("unlock-error").hidden = true;
+  try {
+    await post("/api/unlock", { password });
+    $("lock-screen").hidden = true;
+    $("app").hidden = $("btn-new").hidden = false;
+    await start();
+    $("main").focus();
+  } catch (error) { $("unlock-error").textContent = "✕ " + error.message; $("unlock-error").hidden = false; }
+  $("unlock-password").value = "";
+  $("btn-unlock").disabled = false;
+  if (!$("lock-screen").hidden) $("unlock-password").focus();
+}
+async function lockNow() {
+  if (!okToLeave()) return;
+  try {
+    await Promise.all([...drafts.keys()].map((id) => flush(id)));
+    if (drafts.size) throw new Error("Not locked yet: some words are not saved. Open the entry marked as not saved first.");
+    await post("/api/lock", {});
+    if (others) others.postMessage("locked");
+    location.reload();
+  } catch (error) { passwordResult("✕ " + error.message, "rose"); }
+}
+function passwordResult(text, kind) {
+  $("password-result").textContent = text;
+  $("password-result").className = "banner " + kind;
+  $("password-result").hidden = !text;
+}
+function renderSettings() {
+  const on = config.password;
+  $("password-state").textContent = on ? "On" : "Off";
+  $("password-state").className = "badge " + (on ? "green" : "");
+  $("lock-row").hidden = $("current-row").hidden = $("password-remove").hidden = !on;
+  $("password-form-title").textContent = on ? "Change the password" : "Turn the lock on";
+  $("btn-password-set").textContent = on ? "Change password" : "Set password";
+  $("settings-lock-file").textContent = lockFile();
+}
+async function changePassword(remove) {
+  const now = $(remove ? "password-off" : "password-current").value, next = $("password-new").value;
+  const buttons = [$("btn-password-set"), $("btn-password-off")];
+  if (!remove && next !== $("password-again").value) return passwordResult("✕ The two new passwords are not the same. Nothing was changed.", "rose");
+  const was = config.password;
+  buttons.forEach((b) => { b.disabled = true; });
+  try {
+    await post("/api/password", remove ? { remove: true, current: now } : { new: next, current: was ? now : null });
+    config.password = !remove;
+    ["password-off", "password-current", "password-new", "password-again"].forEach((id) => { $(id).value = ""; });
+    passwordResult(remove ? "✓ The password is removed. The journal opens without one." : was ? "✓ Password changed." : "✓ The lock is on. The journal stays open here until you lock it or restart the app.", "green");
+    renderSettings();
+  } catch (error) { passwordResult("✕ " + error.message, "rose"); }
+  buttons.forEach((b) => { b.disabled = false; });
+}
+
 /* ---------- Tags ---------- */
 // Every tag with how many entries have it. Differences in capitals do not count.
 function tagCounts() {
@@ -1268,6 +1342,15 @@ $("btn-today").onclick = () => goToday();
 $("calendar-view").onkeydown = (e) => { if (e.key === "PageUp" || e.key === "PageDown") { e.preventDefault(); moveMonth(e.key === "PageUp" ? -1 : 1); $("btn-month-back").focus(); } };
 $("btn-tags").onclick = () => { if (openPage("tags-view")) renderAllTags(); };
 $("btn-clear-tag").onclick = () => { tagFilter = ""; renderList(); $("search").focus(); };
+$("btn-settings").onclick = () => { if (openPage("settings-view")) { passwordResult("", ""); renderSettings(); } };
+$("btn-unlock").onclick = unlock;
+$("btn-lock").onclick = lockNow;
+$("btn-password-set").onclick = () => changePassword(false);
+$("btn-password-off").onclick = () => changePassword(true);
+const onEnter = (id, act) => { $(id).onkeydown = (e) => { if (e.key === "Enter") act(); }; };
+onEnter("unlock-password", unlock);
+onEnter("password-again", () => changePassword(false));
+onEnter("password-off", () => changePassword(true));
 $("btn-tag").onclick = addTag;
 $("tag-input").onkeydown = (e) => { if (e.key === "Enter") addTag(); };
 $("btn-export-all").onclick = () => openExport(null);
@@ -1308,19 +1391,24 @@ window.addEventListener("focus", async () => { // another window may have saved 
   if (entry && current && current.id === id && (savedElsewhere(entry) || entry.video !== current.video)) update(entry);
 });
 
-(async () => {
-  stageState("empty");
+async function start() {
   try {
     config = await api("/api/config");
     $("mode").textContent = config.stand_in ? "STAND-IN MODE" : "Uses the Sign-Speak API";
     $("mode").classList.toggle("amber", config.stand_in);
     $("stand-in-banner").hidden = !config.stand_in;
     $("old-server").hidden = config.build === BUILD;
+    if (config.locked) return showLock();
     $("key-banner").hidden = config.stand_in || config.key;
     $("notice").hidden = config.stand_in;
     await refreshList();
     adoptStored(new Set(entries.map((e) => e.id)));
     renderList();
-    for (const id of drafts.keys()) flush(id);
+    for (const id of drafts.keys()) {
+      if (problems.has(id) && !problems.get(id).theirs) problems.delete(id); // it may only have been locked
+      flush(id);
+    }
   } catch (error) { say(error.message, "rose"); }
-})();
+}
+stageState("empty");
+start();

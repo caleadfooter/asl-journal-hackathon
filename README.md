@@ -67,6 +67,16 @@ To look around without a key, run `python server.py --stand-in`. Every translati
 - Words that are not saved yet are also kept in this browser's storage, and removed from it once they are saved.
 - Entries are in `data/entries/`. **Delete entry** asks first, then moves the entry to `data/trash/`; **Undo**, or **Restore** in **Deleted entries**, brings it back. **Empty trash** removes deleted entries for good, after asking. You can also have them removed automatically 7, 30 or 90 days after you deleted them; this is off at first, runs when the app starts and when you open **Deleted entries**, and never contacts Sign-Speak. An entry with a copy recorded at Sign-Speak is not removed automatically. If Sign-Speak still has a copy of the video, **Delete here and at Sign-Speak** deletes that too; bringing the entry back does not bring that copy back. Sign-Speak says the bytes are purged within 14 days.
 
+## Password lock
+
+Off until you set a password in **Settings**. The server then refuses every entry, video, export and deleted entry until you unlock it. It locks when you press **Lock now** and when the app restarts. After three wrong passwords you have to wait before each new try.
+
+**It locks the app only.** The files in the data folder are not encrypted. Anyone who can use this computer can still open them there. Words that are not saved yet are also kept in this browser.
+
+Only a salted scrypt hash of the password is saved, in `data/lock.json`. The password itself is never saved or logged.
+
+**Forgotten password:** stop the app, delete `data/lock.json` (`data/stand-in/lock.json` in stand-in mode), and start the app again. Your entries stay.
+
 ## How it uses the Sign-Speak API
 
 | Call | Why |
