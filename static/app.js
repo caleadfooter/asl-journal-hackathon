@@ -1464,7 +1464,9 @@ async function start() {
     $("mode").textContent = config.stand_in ? "STAND-IN MODE" : "Uses the Sign-Speak API";
     $("mode").classList.toggle("amber", config.stand_in);
     $("stand-in-banner").hidden = !config.stand_in;
-    $("old-server").hidden = config.build === BUILD;
+    const old = config.build !== BUILD; // this page and that server do not understand each other
+    $("old-server").hidden = !old;
+    if (old) { $("app").hidden = $("btn-new").hidden = true; return; }
     if (config.locked) return showLock();
     $("key-banner").hidden = config.stand_in || config.key;
     $("notice").hidden = config.stand_in;

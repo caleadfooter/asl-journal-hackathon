@@ -1184,6 +1184,10 @@ class ServerTests(Base):
         gate.set()
         self.assertEqual(self.finish(entry_id)["job"]["started"], job["started"])
 
+    def test_new_page_waits_for_a_new_server(self):
+        start = (server.ROOT / "static" / "app.js").read_text(encoding="utf-8").split("async function start()")[1]
+        self.assertLess(start.index("if (old)"), start.index("refreshList()"))  # an old server's entries lack new fields
+
     def test_every_model_is_described(self):
         script = (server.ROOT / "static" / "app.js").read_text(encoding="utf-8")
         described = script.split("MODEL_ABOUT = {")[1].split("};")[0]

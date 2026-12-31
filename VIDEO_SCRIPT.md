@@ -5,7 +5,7 @@ Sign it in ASL, or show it silently with captions. The caption column is the ful
 | Time | On screen | Caption |
 | - | - | - |
 | 0:00-0:15 | You, signing | Hearing people can speak a journal entry aloud. We sign ours. I want to journal in ASL and still have words I can read later. |
-| 0:15-0:25 | App, new entry screen | This is ASL Journal. It runs on my own computer. |
+| 0:15-0:25 | App, My journal. Use made-up entries, or none. Then press New entry | This is ASL Journal. It runs on my own computer. |
 | 0:25-0:55 | Record with webcam, countdown, sign a short entry, stop | I press Record and sign. The countdown and the red border show when it is recording. Nothing depends on sound. |
 | 0:55-1:05 | Review, Use this video | I review it. I can record again, or use it. My original video is saved first. |
 | 1:05-1:20 | The notice beside the button, then press Translate to English | Nothing has been sent yet. The notice says what Sign-Speak may do with my video. I agree by pressing Translate. |
