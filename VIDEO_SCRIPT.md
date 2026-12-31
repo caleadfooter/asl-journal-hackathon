@@ -11,7 +11,7 @@ Sign it in ASL, or show it silently with captions. The caption column is the ful
 | 1:05-1:20 | The notice beside the button, then press Translate to English | Nothing has been sent yet. The notice says what Sign-Speak may do with my video. I agree by pressing Translate. |
 | 1:20-1:35 | Progress panel: steps and timer. Cut the wait and show "wait shortened". The English appears in My journal entry | Sign-Speak IRIS 5 translates my signing. The timer shows it is working. The English draft goes straight into my journal entry. |
 | 1:35-1:55 | Click a line, play at 0.5x | Each line jumps to that moment in my video. I can slow it down and compare. |
-| 1:55-2:10 | Correct the words in My journal entry, Save entry, then the "What you changed" part | The machine can be wrong, so I correct it. I can see every word I changed. Sign-Speak's translation is kept too. |
+| 1:55-2:10 | Correct the words in My journal entry, Save entry, then the "What you changed" part | Sign-Speak's draft can be wrong, so I correct it. I can see every word I changed. Sign-Speak's translation is kept too. |
 | 2:10-2:20 | Open "Show the Markdown file" | One plain file links the video, Sign-Speak's translation and my journal entry. It is mine to keep. |
 | 2:20-2:30 | You, signing | ASL Journal. Built with the Sign-Speak API. Your signing stays the original. |
 

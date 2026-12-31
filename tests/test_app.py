@@ -8,6 +8,7 @@ import threading
 import time
 import unittest
 import uuid
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -534,7 +535,7 @@ class ServerTests(Base):
         self.translate(entry_id)
         self.finish(entry_id)
         entry = self.ask("POST", url, {"title": "Only a title", "text": "video A", "base": "iris.5.glance"})[1]
-        self.assertIn("## Journal entry (machine draft, not edited)", entry["markdown"])
+        self.assertIn("## Journal entry (Sign-Speak draft, not edited)", entry["markdown"])
 
     def test_list_carries_the_words_to_search(self):
         entry_id = self.new()
@@ -560,14 +561,16 @@ class ServerTests(Base):
         self.assertEqual(self.ask("GET", f"/video/{entry_id}")[0].status, 404)
         self.assertNotIn("consent", json.loads((folder / "meta.json").read_text()))
         self.assertEqual(self.ask("POST", url + "/delete", {})[1]["still_at_sign_speak"], False)
-        deleted = self.ask("GET", "/api/trash")[1]
+        deleted = self.ask("GET", "/api/trash")[1]["entries"]
         self.assertEqual([(e["id"], e["title"], e["video"]) for e in deleted], [(entry_id, "Rain", None)])
         self.assertEqual(self.ask("POST", url + "/restore", {})[1]["transcript"], "I wrote this.")
-        self.assertEqual(self.ask("GET", "/api/trash")[1], [])
+        self.assertEqual(self.ask("GET", "/api/trash")[1]["entries"], [])
         self.assertEqual(self.api.log, [])
 
     def test_trash_list_is_empty_without_a_folder_and_needs_our_host(self):
-        self.assertEqual(self.ask("GET", "/api/trash")[1], [])
+        self.assertEqual(self.ask("GET", "/api/trash")[1]["entries"], [])
+        self.assertEqual(self.ask("POST", "/api/trash/sweep", {})[1]["entries"], [])
+        self.assertEqual(self.ask("POST", "/api/trash/empty", {"listed": []}, Origin="http://evil.example")[0].status, 403)
         self.assertEqual(self.ask("GET", "/api/trash", Host="evil.example")[0].status, 403)
         self.assertEqual(self.ask("POST", "/api/written-entries", {}, Origin="http://evil.example")[0].status, 403)
 
@@ -579,6 +582,167 @@ class ServerTests(Base):
         for path in (f"/api/entries/{entry_id}", "/api/entries", "/api/trash"):
             self.ask("GET", path)
         self.assertEqual({p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in folder.iterdir()}, before)
+
+    def trashed(self, uploaded=False, days_ago=0):
+        """A deleted entry, as if it had been deleted some days ago."""
+        entry_id = self.new()
+        if uploaded:
+            self.translate(entry_id)
+            self.finish(entry_id)
+        self.ask("POST", f"/api/entries/{entry_id}/delete", {})
+        times = json.loads((self.journal.trash / "deleted.json").read_text())
+        times[entry_id] = (datetime.now().astimezone() - timedelta(days=days_ago)).isoformat()
+        (self.journal.trash / "deleted.json").write_text(json.dumps(times))
+        return entry_id
+
+    def trash_ids(self):
+        return {e["id"] for e in self.ask("GET", "/api/trash")[1]["entries"]}
+
+    def empty(self, listed, sign_speak=None):
+        return self.ask("POST", "/api/trash/empty", {"listed": listed, "sign_speak": sign_speak})
+
+    def test_empty_removes_only_what_the_page_listed(self):
+        kept, a, b = self.new(), self.trashed(), self.trashed()
+        listed = self.ask("GET", "/api/trash")[1]["entries"]
+        later = self.trashed()
+        self.ask("POST", f"/api/entries/{b}/restore", {})  # restored and deleted again since the page was opened
+        self.ask("POST", f"/api/entries/{b}/delete", {})
+        reply = self.empty(listed)[1]
+        self.assertEqual((reply["removed"], reply["kept"]), ([a], []))
+        self.assertEqual(self.trash_ids(), {b, later})
+        self.assertFalse(list(self.journal.trash.glob(f"*{a}*")))
+        self.assertTrue((self.journal.entries / kept / "original.mp4").exists())
+        self.assertEqual(self.ask("POST", f"/api/entries/{b}/restore", {})[0].status, 200)
+
+    def test_empty_refuses_anything_but_entry_ids(self):
+        keep, a = self.new(), self.trashed()
+        when = self.ask("GET", "/api/trash")[1]["entries"][0]["deleted"]
+        for bad in (None, "all", [a], [{"id": a}], [{"id": "..", "deleted": when}], [{"id": f"../entries/{keep}", "deleted": when}],
+                    [{"id": a, "deleted": when}, {"id": "deleted.json", "deleted": when}]):
+            self.assertEqual(self.empty(bad)[0].status, 400)
+        self.assertEqual(self.empty([{"id": a, "deleted": when}], "yes")[0].status, 400)
+        self.assertEqual(self.empty([{"id": keep, "deleted": when}])[1]["removed"], [])  # not in the trash
+        self.assertTrue((self.journal.entries / keep / "original.mp4").exists())
+        self.assertEqual(self.trash_ids(), {a})
+
+    def test_empty_and_the_copy_at_sign_speak(self):
+        a, b = self.trashed(uploaded=True), self.trashed()
+        listed = self.ask("GET", "/api/trash")[1]["entries"]
+        reply = self.empty(listed)[1]  # no choice made about Sign-Speak: that entry stays
+        self.assertEqual((reply["removed"], [k["id"] for k in reply["kept"]]), ([b], [a]))
+        self.api.delete_error = (500, "server_error")
+        with mock.patch.object(signspeak.time, "sleep"):
+            reply = self.empty(listed, "delete")[1]
+        self.assertEqual(reply["removed"], [])
+        self.assertIn("did not confirm", reply["kept"][0]["reason"])
+        self.assertTrue((self.journal.trash / a / "original.mp4").exists())
+        self.api.delete_error = None
+        with mock.patch.object(self.journal, "remove_for_good", side_effect=server.Problem(409, "File open.")):
+            self.assertIn("Sign-Speak's copy is deleted. File open.", self.empty(listed, "delete")[1]["kept"][0]["reason"])
+        self.assertEqual(self.api.uploads, {})
+        self.assertEqual(self.empty(listed, "delete")[1]["removed"], [a])
+        c = self.trashed(uploaded=True)
+        reply = self.empty(self.ask("GET", "/api/trash")[1]["entries"], "leave")[1]
+        self.assertEqual((reply["removed"], reply["left_at_sign_speak"], len(self.api.uploads)), ([c], 1, 1))
+
+    def link(self, at, to):
+        try:
+            if sys.platform == "win32":
+                import _winapi
+                _winapi.CreateJunction(str(to), str(at))
+            else:
+                at.symlink_to(to, target_is_directory=True)
+        except OSError:
+            self.skipTest("links are not available here")
+
+    def test_links_are_never_followed(self):
+        outside = self.dir / "outside"
+        outside.mkdir()
+        (outside / "precious.txt").write_text("keep")
+        (outside / "meta.json").write_text(json.dumps({"title": "x", "created": "2026-01-01T00:00:00+00:00", "video": None}))
+        inner = self.trashed()
+        self.link(self.journal.trash / inner / "elsewhere", outside)
+        linked = "20260101-000000-0000000a"
+        self.link(self.journal.trash / linked, outside)
+        self.link(self.journal.trash / "removing-20260101-000000-0000000b", outside)
+        state = self.ask("POST", "/api/trash/sweep", {})[1]
+        reply = self.empty(state["entries"], "delete")[1]
+        self.assertEqual((reply["removed"], [k["id"] for k in reply["kept"]]), ([inner], [linked]))
+        self.assertIn("link", reply["kept"][0]["reason"])
+        self.assertEqual(len(list(outside.iterdir())), 2)
+        keep = self.new()
+        self.journal.trash = self.dir / "data" / "trash2"  # the trash folder itself leads to the entries
+        self.link(self.journal.trash, self.journal.entries)
+        times = datetime.now().astimezone() - timedelta(days=99)
+        (self.journal.entries / "deleted.json").write_text(json.dumps({keep: times.isoformat()}))
+        self.journal.settings.write_text('{"trash_days": 7}')
+        self.assertEqual(self.ask("POST", "/api/trash/sweep", {})[1]["removed"], [])
+        self.assertEqual(self.empty(self.ask("GET", "/api/trash")[1]["entries"])[1]["removed"], [])
+        self.assertTrue((self.journal.entries / keep / "original.mp4").exists())
+
+    def test_locked_or_half_removed_folder(self):
+        a = self.trashed()
+        listed, folder = self.ask("GET", "/api/trash")[1]["entries"], self.journal.trash / a
+        with mock.patch.object(server.signspeak, "replace", side_effect=PermissionError):
+            reply = self.empty(listed)[1]
+        self.assertIn("nothing of it was removed", reply["kept"][0]["reason"])
+        self.assertEqual((folder / "original.mp4").read_bytes(), MP4)
+        if sys.platform == "win32":
+            with (folder / "original.mp4").open("rb"):  # really open
+                self.assertEqual(self.empty(listed)[1]["removed"], [])
+            self.assertEqual((folder / "original.mp4").read_bytes(), MP4)
+        with mock.patch.object(server.shutil, "rmtree"):  # stopped half way
+            reply = self.empty(listed)[1]
+        self.assertEqual((reply["removed"], reply["leftovers"], self.trash_ids()), ([a], 1, set()))
+        self.assertEqual(self.ask("POST", "/api/trash/sweep", {})[1]["leftovers"], 0)
+        self.assertEqual([p.name for p in self.journal.trash.iterdir()], ["deleted.json"])
+
+    def test_automatic_removal(self):
+        def days(n, confirmed=()):
+            return self.ask("POST", "/api/trash/days", {"days": n, "confirmed": list(confirmed)})
+        old, new, there = self.trashed(days_ago=8), self.trashed(days_ago=6), self.trashed(uploaded=True, days_ago=99)
+        self.assertEqual(self.ask("POST", "/api/trash/sweep", {})[1]["removed"], [])  # Never is the default
+        for bad in (1, "7", True, None, -7, 7.0):
+            self.assertEqual(days(bad)[0].status, 400)
+        reply = days(7)[1]
+        self.assertEqual(([e["id"] for e in reply["confirm"]], reply["days"]), ([old], 0))  # asks; sets nothing
+        self.assertEqual(self.journal.days(), 0)
+        self.assertEqual(self.trash_ids(), {old, new, there})
+        reply = days(7, reply["confirm"])[1]
+        self.assertEqual((reply["removed"], reply["days"]), ([old], 7))
+        self.assertEqual(self.trash_ids(), {new, there})
+        self.assertEqual(len(self.api.uploads), 1)  # Sign-Speak was not contacted
+        by_id = {e["id"]: e for e in reply["entries"]}
+        self.assertTrue(by_id[there]["due"] and by_id[there]["uploaded"])
+        self.assertEqual(datetime.fromisoformat(by_id[new]["remove_on"]) - datetime.fromisoformat(by_id[new]["deleted"]), timedelta(days=7))
+        self.app.journal = self.journal = server.Journal(self.dir / "data", self.client)  # a restart
+        self.assertEqual(self.journal.days(), 7)
+        self.assertEqual(days(30)[1]["days"], 30)
+        self.assertEqual(days(0)[1]["entries"][0]["remove_on"], None)
+
+    def test_no_recorded_deletion_time_counts_from_now(self):
+        a = self.trashed()
+        for damaged in (None, "{not json", "[]", json.dumps({a: "2001-01-01"}), json.dumps({a: 5})):
+            path = self.journal.trash / "deleted.json"
+            path.unlink() if damaged is None else path.write_text(damaged)
+            self.journal.settings.write_text('{"trash_days": 7}')
+            state = self.ask("POST", "/api/trash/sweep", {})[1]
+            self.assertEqual((state["removed"], state["entries"][0]["due"]), ([], False))
+            self.assertLess(datetime.now().astimezone() - datetime.fromisoformat(state["entries"][0]["deleted"]), timedelta(minutes=1))
+        self.journal.settings.write_text("{broken")
+        self.assertEqual(self.journal.days(), 0)
+
+    def test_people_never_see_machine_made(self):
+        entry_id = self.new()
+        self.translate(entry_id)
+        self.finish(entry_id)
+        entry = self.ask("POST", f"/api/entries/{entry_id}/save", {"title": "", "text": "x", "base": "iris.5.glance"})[1]
+        shown = [entry["markdown"], (self.journal.entries / entry_id / "changes.diff").read_text(encoding="utf-8")]
+        shown += [(server.ROOT / name).read_text(encoding="utf-8") for name in (
+            "static/index.html", "static/app.js", "demo/index.html", "demo/demo.js", "JUDGES.md", "README.md", "SUBMISSION.md", "VIDEO_SCRIPT.md")]
+        for text in shown:
+            self.assertNotRegex(text, "(?i)machine-made|machine draft, not edited|unedited machine")
+        self.assertIn("It may be wrong.", entry["markdown"])
 
     def test_people_never_see_the_word_transcript(self):
         entry_id = self.new()
@@ -600,7 +764,7 @@ class ServerTests(Base):
         for text, mine in (("video A\n", False), ("video A, corrected", True)):
             entry = self.ask("POST", f"/api/entries/{entry_id}/save", {"title": "", "text": text})[1]
             self.assertEqual("## My journal entry" in entry["markdown"], mine)
-            self.assertEqual("## Journal entry (machine draft, not edited)" in entry["markdown"], not mine)
+            self.assertEqual("## Journal entry (Sign-Speak draft, not edited)" in entry["markdown"], not mine)
 
     def test_two_entries_do_not_cross(self):
         a, b = self.new(MP4), self.new(WEBM)

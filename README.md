@@ -5,7 +5,7 @@ Keep a journal in ASL. Sign to your webcam, get an English draft from Sign-Speak
 Each entry keeps three things separate, linked from one Markdown file:
 
 1. the original signed video,
-2. Sign-Speak's translation, machine-made and never changed, labelled with its model and time,
+2. Sign-Speak's translation, never changed, labelled with its model and time,
 3. your journal entry in English, with a word-by-word record of what you changed.
 
 Judges: see [JUDGES.md](JUDGES.md).
@@ -32,7 +32,7 @@ You need Python 3.10 or newer, a current Chrome or Edge, and a Sign-Speak API ke
 3. Start the app: `python server.py`
 4. Open http://127.0.0.1:8765
 
-Press **Record with webcam**, sign, stop, review, then **Use this video**. Read the notice beside the button, then press **Translate to English**. Pressing it is your agreement to send the video. This can take a few minutes; a timer and the current step show that it is working. The English goes into **My journal entry** as a machine draft, unless you have already written there. Correct it; your changes save by themselves about a second after you stop typing. Press **Save entry** to save at once, or to keep the draft unedited; `entry.md` then says it is an unedited machine draft.
+Press **Record with webcam**, sign, stop, review, then **Use this video**. Read the notice beside the button, then press **Translate to English**. Pressing it is your agreement to send the video. This can take a few minutes; a timer and the current step show that it is working. The English goes into **My journal entry** as a draft, unless you have already written there. Correct it; your changes save by themselves about a second after you stop typing. Press **Save entry** to save at once, or to keep the draft unedited; `entry.md` then says "Sign-Speak draft, not edited".
 
 Sign-Speak's translation never changes. **Edit this translation** puts it in **My journal entry**, and asks first if other words are there. Once saved, **What you changed** shows removed words struck through and added words underlined. The same record is in `entry.md` and in `changes.diff`, compared with the translation your journal entry started from. Spacing changes are not counted. **Upload a video** takes an MP4, MOV or WebM file instead.
 
@@ -53,7 +53,7 @@ To look around without a key, run `python server.py --stand-in`. Every translati
 - Webcam recordings have no sound. An uploaded video that has sound is sent with it.
 - Before upload, the app makes a temporary copy and blanks descriptive metadata in the MP4, MOV or WebM file, such as location, camera and date tags. If it cannot follow the file, or finds an extra data track (some phone and action camera videos have one), it refuses and sends nothing. It does not inspect the picture, the sound or data hidden inside them. Your original is not changed, so it may still contain your location.
 - Words that are not saved yet are also kept in this browser's storage, and removed from it once they are saved.
-- Entries are in `data/entries/`. **Delete entry** asks first, then moves the entry to `data/trash/`; **Undo**, or **Restore** in **Deleted entries**, brings it back. To remove it for good, delete its folder in `data/trash/`. If Sign-Speak still has a copy of the video, **Delete here and at Sign-Speak** deletes that too; bringing the entry back does not bring that copy back. Sign-Speak says the bytes are purged within 14 days.
+- Entries are in `data/entries/`. **Delete entry** asks first, then moves the entry to `data/trash/`; **Undo**, or **Restore** in **Deleted entries**, brings it back. **Empty trash** removes deleted entries for good, after asking. You can also have them removed automatically 7, 30 or 90 days after you deleted them; this is off at first, runs when the app starts and when you open **Deleted entries**, and never contacts Sign-Speak. An entry with a copy recorded at Sign-Speak is not removed automatically. If Sign-Speak still has a copy of the video, **Delete here and at Sign-Speak** deletes that too; bringing the entry back does not bring that copy back. Sign-Speak says the bytes are purged within 14 days.
 
 ## How it uses the Sign-Speak API
 
@@ -90,4 +90,4 @@ Everything in this repository was built during the submission period (December 1
 
 ## Limits
 
-Machine translation makes mistakes, so check it against your video. Only ASL to English is supported. Very long videos were not tested; the app's limit is 500 MB.
+Sign-Speak's translation can be wrong, so check it against your video. Only ASL to English is supported. Very long videos were not tested; the app's limit is 500 MB.

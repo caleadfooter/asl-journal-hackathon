@@ -7,14 +7,16 @@ import argparse
 import difflib
 import hashlib
 import json
+import os
 import re
 import secrets
 import shutil
 import socket
+import stat
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -27,7 +29,8 @@ STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
           "/style.css": ("style.css", "text/css")}
 ENTRY_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}")
 REV = re.compile(r"[\w-]{8,64}")
-BUILD = 5  # raise together with BUILD in static/app.js when the two must match
+BUILD = 6  # raise together with BUILD in static/app.js when the two must match
+TRASH_DAYS = (0, 7, 30, 90)  # 0: never removed by itself
 MAX_VIDEO = 500 * 1024 * 1024
 MAX_JSON = 1024 * 1024
 STAND_IN_NOTE = "STAND-IN TEXT. This did not come from Sign-Speak."
@@ -53,6 +56,24 @@ def count_words(parts, kind):
 
 def plural(n):
     return f"{n} word{'' if n == 1 else 's'}"
+
+
+def is_link(path):
+    """True for a symbolic link or a Windows junction. Permanent removal never goes through one."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) in (0xA000000C, 0xA0000003)
+
+
+def read_dict(path):
+    """A small settings file. A damaged one counts as empty, which never removes anything."""
+    try:
+        value = read_json(path, {})
+    except (OSError, ValueError):
+        value = {}
+    return value if isinstance(value, dict) else {}
 
 
 def sniff(head):
@@ -110,6 +131,8 @@ class Journal:
         self.entries = Path(data) / "entries"
         self.entries.mkdir(parents=True, exist_ok=True)
         self.trash = Path(data) / "trash"
+        self.settings = Path(data) / "settings.json"
+        self.busy = set()  # entries being removed for good
         self.client_factory = client_factory
         self.stand_in = stand_in
         self.jobs = {}
@@ -227,10 +250,6 @@ class Journal:
                 if ENTRY_ID.fullmatch(folder.name) and (folder / "meta.json").is_file():
                     yield folder, read_json(folder / "meta.json")
 
-    def deleted(self):
-        with self.lock:
-            return [{k: meta.get(k) for k in ("id", "title", "created", "video")}
-                    for _, meta in self.folders(self.trash)]
 
     def base(self, meta, folder):
         """The model whose draft the saved text started from, or None."""
@@ -330,7 +349,7 @@ class Journal:
             words = text.read_text(encoding="utf-8")
             draft = next((m for m in machine if m["text"].strip() and m["text"].split() == words.split()), None)
             changes = self.changes(meta, folder)
-            lines += [f"## Journal entry (machine draft, not edited)\n\nSaved exactly as `{draft['model']}` wrote it. "
+            lines += [f"## Journal entry ({'stand-in' if meta['stand_in'] else 'Sign-Speak'} draft, not edited)\n\nSaved exactly as `{draft['model']}` wrote it. "
                       "It may be wrong." if draft else "## My journal entry", "",
                       words, "", "[Journal entry text](transcript.txt)", ""]
             lines += self.write_changes(folder, changes)
@@ -339,8 +358,8 @@ class Journal:
         for item in machine:
             source = "STAND-IN, not from Sign-Speak" if item["stand_in"] else "Sign-Speak API"
             lines += ["## Stand-in translation (made up)" if item["stand_in"]
-                      else "## Sign-Speak's translation (machine-made, unchanged)", "",
-                      f"Machine-made by `{item['model']}`, {source}, {item['completed']}. It may be wrong.", "",
+                      else "## Sign-Speak's translation (unchanged)", "",
+                      f"Model: `{item['model']}`, {source}, {item['completed']}. It may be wrong.", "",
                       *["> " + line for line in item["text"].splitlines()], "",
                       f"[Untouched reply]({item['file']})", ""]
         tmp = folder / "entry.tmp"
@@ -412,9 +431,12 @@ class Journal:
                 raise Problem(409, "A translation is running. Wait for it to finish, then delete the entry.")
             uploaded = bool(read_json(folder / "api-state.json", {}).get("file_id"))
             self.trash.mkdir(exist_ok=True)
+            times = self.times()
+            write_json(self.trash / "deleted.json", {**times, entry_id: datetime.now().astimezone().isoformat()})
             try:
                 self.move(folder, self.trash / entry_id)
             except Problem as error:
+                write_json(self.trash / "deleted.json", times)
                 if at_sign_speak:
                     raise Problem(error.status, f"The copy at Sign-Speak is deleted, but the entry is still here. {error}") from None
                 raise
@@ -425,7 +447,165 @@ class Journal:
         if not ENTRY_ID.fullmatch(entry_id) or not (self.trash / entry_id / "meta.json").is_file():
             raise Problem(404, "That entry is no longer in the trash folder.")
         with self.lock:
+            if entry_id in self.busy:
+                raise Problem(409, "This entry is being removed for good.")
             self.move(self.trash / entry_id, self.entries / entry_id)
+            self.forget_time(entry_id)
+
+    # ---- Trash: removing for good. Only folders directly inside data/trash whose name is an entry id. ----
+
+    def times(self):
+        """When each entry was deleted: {id: ISO time}. Kept beside the entries, so theirs stay unchanged."""
+        found = {}
+        for entry_id, value in read_dict(self.trash / "deleted.json").items():
+            try:
+                if ENTRY_ID.fullmatch(entry_id) and datetime.fromisoformat(value).tzinfo:
+                    found[entry_id] = value
+            except (TypeError, ValueError):
+                pass
+        return found
+
+    def forget_time(self, entry_id):
+        times = self.times()
+        if times.pop(entry_id, None):
+            try:
+                write_json(self.trash / "deleted.json", times)
+            except OSError:
+                pass  # cleared the next time the trash is opened
+
+    def days(self):
+        days = read_dict(self.settings).get("trash_days")
+        return days if type(days) is int and days in TRASH_DAYS else 0
+
+    def trash_state(self, days=None):
+        """What Deleted entries shows. Reads only."""
+        with self.lock:
+            days, times, now = self.days() if days is None else days, self.times(), datetime.now().astimezone()
+            entries, unreadable, leftovers = [], 0, 0
+            for folder in sorted(self.trash.iterdir(), reverse=True) if self.trash.is_dir() else ():
+                if not ENTRY_ID.fullmatch(folder.name):
+                    leftovers += bool(ENTRY_ID.fullmatch(folder.name.removeprefix("removing-")))
+                    continue
+                meta = read_dict(folder / "meta.json")
+                if not meta.get("created"):
+                    unreadable += 1
+                    continue
+                try:
+                    uploaded = bool(read_json(folder / "api-state.json", {}).get("file_id"))
+                except (OSError, ValueError, AttributeError):
+                    uploaded = True  # cannot tell, so treat it as still there
+                deleted = times.get(folder.name)
+                remove = datetime.fromisoformat(deleted) + timedelta(days=days) if days and deleted else None
+                entries.append({"id": folder.name, "title": meta.get("title") or "", "created": meta["created"],
+                                "video": meta.get("video"), "deleted": deleted, "uploaded": uploaded,
+                                "remove_on": remove.isoformat() if remove else None,
+                                "due": bool(remove and remove <= now)})
+            return {"entries": entries, "days": days, "unreadable": unreadable, "leftovers": leftovers}
+
+    def check_removable(self, entry_id):
+        folder = self.trash / entry_id
+        if not ENTRY_ID.fullmatch(entry_id) or not folder.is_dir():
+            raise Problem(404, "It is no longer in the trash folder.")
+        if is_link(self.trash) or is_link(folder):
+            raise Problem(409, "Its folder is a link to somewhere else, so the app will not remove it.")
+        return folder
+
+    def remove_for_good(self, entry_id):
+        """Renames the folder first: if a file is open that fails, and the entry is still whole."""
+        folder, doomed = self.check_removable(entry_id), self.trash / f"removing-{entry_id}"
+        self.finish_removing(doomed)
+        try:
+            if os.path.lexists(doomed):
+                raise OSError
+            signspeak.replace(folder, doomed)
+        except OSError:
+            raise Problem(409, "One of its files is open in another program, so nothing of it was removed. "
+                               "Close it, then try again.") from None
+        self.forget_time(entry_id)
+        self.finish_removing(doomed)
+
+    def finish_removing(self, doomed):
+        if not is_link(self.trash) and not is_link(doomed):
+            shutil.rmtree(doomed, ignore_errors=True)  # unlinks any link inside; never follows one
+
+    def sweep(self):
+        """At app start and when Deleted entries opens. Never contacts Sign-Speak."""
+        removed, kept = [], []
+        with self.lock:
+            if not self.trash.is_dir() or is_link(self.trash):
+                return {**self.trash_state(), "removed": removed, "kept": kept}
+            for folder in list(self.trash.iterdir()):
+                if folder.name.startswith("removing-") and ENTRY_ID.fullmatch(folder.name[9:]):
+                    self.finish_removing(folder)
+            before, now = self.times(), datetime.now().astimezone().isoformat()
+            here = [e["id"] for e in self.trash_state()["entries"]]
+            times = {i: before.get(i, now) for i in here}  # no recorded time: start counting now
+            if times != before:
+                write_json(self.trash / "deleted.json", times)
+            for entry in self.trash_state()["entries"]:
+                if entry["due"] and not entry["uploaded"] and entry["id"] not in self.busy:
+                    try:
+                        self.remove_for_good(entry["id"])
+                        removed.append(entry["id"])
+                    except Problem as error:
+                        kept.append({"id": entry["id"], "title": entry["title"], "reason": str(error)})
+            return {**self.trash_state(), "removed": removed, "kept": kept}
+
+    @staticmethod
+    def listed(value):
+        """The entries a page showed, each with its deletion time: {id: time}."""
+        if not isinstance(value, list) or not all(
+                isinstance(e, dict) and ENTRY_ID.fullmatch(str(e.get("id"))) and isinstance(e.get("deleted"), str)
+                for e in value):
+            raise Problem(400, "The list of entries is missing. Nothing was removed. Reload the page.")
+        return {e["id"]: e["deleted"] for e in value}
+
+    def set_days(self, days, confirmed):
+        if type(days) is not int or days not in TRASH_DAYS:
+            raise Problem(400, "Unknown period.")
+        confirmed = self.listed(confirmed)
+        with self.lock:
+            now = [e for e in self.trash_state(days)["entries"] if e["due"] and not e["uploaded"]]
+            if any(confirmed.get(e["id"]) != e["deleted"] for e in now):
+                return {**self.trash_state(), "confirm": now}  # nothing is set or removed yet
+            write_json(self.settings, {**read_dict(self.settings), "trash_days": days})
+            return self.sweep()
+
+    def empty(self, listed, sign_speak):
+        """Removes only what the page listed, and only if it was not restored and deleted again since."""
+        listed, removed, kept, left = self.listed(listed), [], [], 0
+        if sign_speak not in (None, "delete", "leave"):
+            raise Problem(400, "Unknown choice. Nothing was removed.")
+        with self.lock:
+            if self.busy:
+                raise Problem(409, "The trash is already being emptied. Wait for it to finish.")
+            chosen = [e for e in self.trash_state()["entries"] if listed.get(e["id"]) == e["deleted"]]
+            self.busy.update(e["id"] for e in chosen)
+        try:
+            for entry in chosen:
+                asked = False
+                try:
+                    folder = self.check_removable(entry["id"])
+                    if entry["uploaded"] and sign_speak is None:
+                        raise Problem(409, "A copy is still recorded at Sign-Speak.")
+                    if entry["uploaded"] and sign_speak == "delete":
+                        try:
+                            self.client_factory().delete_upload(folder / "api-state.json")
+                        except Exception as error:  # not confirmed for any reason: keep the entry
+                            detail = str(error) if isinstance(error, ApiError) else f"({type(error).__name__})"
+                            raise Problem(502, f"Sign-Speak did not confirm. {detail}") from None
+                        asked = True
+                    with self.lock:
+                        self.remove_for_good(entry["id"])
+                    removed.append(entry["id"])
+                    left += entry["uploaded"] and not asked
+                except Problem as error:
+                    kept.append({"id": entry["id"], "title": entry["title"],
+                                 "reason": ("Sign-Speak's copy is deleted. " if asked else "") + str(error)})
+        finally:
+            with self.lock:
+                self.busy.clear()
+        return {**self.trash_state(), "removed": removed, "kept": kept, "left_at_sign_speak": left}
 
     @staticmethod
     def move(source, target):
@@ -521,11 +701,11 @@ class Handler(BaseHTTPRequestHandler):
                 except ApiError:
                     pass
             self.reply({"stand_in": journal.stand_in, "key": key, "models": MODELS, "max_video": MAX_VIDEO,
-                        "build": BUILD})
+                        "build": BUILD, "trash_days": journal.days()})
         elif path == "/api/entries":
             self.reply(journal.list())
         elif path == "/api/trash":
-            self.reply(journal.deleted())
+            self.reply(journal.trash_state())
         elif match := re.fullmatch(r"/api/entries/([^/]+)", path):
             self.reply(journal.view(match[1]))
         elif match := re.fullmatch(r"/video/([^/]+)", path):
@@ -592,6 +772,18 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/entries":
             self.reply(journal.view(journal.create(self.rfile, self.length(MAX_VIDEO))), 201)
             return
+        if path == "/api/trash/sweep":
+            self.body()
+            self.reply(journal.sweep())
+            return
+        if path == "/api/trash/days":
+            body = self.body()
+            self.reply(journal.set_days(body.get("days"), body.get("confirmed")))
+            return
+        if path == "/api/trash/empty":
+            body = self.body()
+            self.reply(journal.empty(body.get("listed"), body.get("sign_speak")))
+            return
         if path == "/api/written-entries":
             self.body()
             self.reply(journal.view(journal.create_written()), 201)
@@ -648,6 +840,12 @@ def main():
         server = Server(args.port, journal)
     except OSError:
         sys.exit(f"Port {args.port} is in use. Try --port {args.port + 1}.")
+    try:
+        gone = len(journal.sweep()["removed"])
+        if gone:
+            print(f"Removed {gone} old {'entry' if gone == 1 else 'entries'} from the trash, as set in Deleted entries.")
+    except Exception as error:  # the journal must still open
+        print(f"The trash could not be checked ({type(error).__name__}).")
     print(f"ASL Journal ({'STAND-IN' if args.stand_in else 'live'}): http://127.0.0.1:{args.port}", flush=True)
     try:
         server.serve_forever()

@@ -65,7 +65,23 @@
 
       <section id="trash-view" class="card" aria-labelledby="trash-title" hidden>
         <h1 id="trash-title" tabindex="-1">Deleted entries</h1>
-        <p>These entries are in <code id="trash-folder"></code>, in the app's folder. <strong>Restore</strong> puts one back in your entries. To remove one for good, delete its folder there.</p>
+        <p>These entries are in <code id="trash-folder"></code>, in the app's folder. <strong>Restore</strong> puts one back in your entries.</p>
+        <div class="trash-tools">
+          <div>
+            <label for="trash-days">Remove deleted entries automatically</label>
+            <select id="trash-days" aria-describedby="trash-days-about">
+              <option value="0">Never</option><option value="7">After 7 days</option><option value="30">After 30 days</option><option value="90">After 90 days</option>
+            </select>
+          </div>
+          <button type="button" id="btn-empty" class="btn btn-ghost" disabled>Empty trash</button>
+        </div>
+        <p id="trash-days-about" class="small muted">Counted from the day you deleted each entry. The app checks when it starts and when you open this page. It never contacts Sign-Speak for this, so it keeps any entry that still has a copy recorded there.</p>
+        <section id="trash-box" class="banner rose" aria-labelledby="trash-box-title" hidden>
+          <h2 id="trash-box-title"></h2>
+          <div id="trash-box-text"></div>
+          <div id="trash-box-buttons" class="row"></div>
+        </section>
+        <div id="trash-result" class="banner" role="status" hidden></div>
         <ul id="trash" class="trash"></ul>
         <p id="no-trash" class="muted" hidden>No deleted entries.</p>
       </section>
@@ -83,9 +99,11 @@
               <button type="button" class="btn btn-ghost speed" data-speed="0.5" aria-pressed="false">0.5×</button>
               <button type="button" class="btn btn-ghost speed" data-speed="0.75" aria-pressed="false">0.75×</button>
               <button type="button" class="btn btn-ghost speed" data-speed="1" aria-pressed="true">1×</button>
+              <button type="button" class="btn btn-ghost speed" data-speed="1.5" aria-pressed="false">1.5×</button>
+              <button type="button" class="btn btn-ghost speed" data-speed="2" aria-pressed="false">2×</button>
             </div>
 
-            <h2>2. Sign-Speak's translation <span class="badge">machine-made</span></h2>
+            <h2>2. Sign-Speak's translation</h2>
             <div id="translate-box">
               <label for="model">Model</label>
               <select id="model" aria-describedby="model-about"></select>
@@ -105,7 +123,7 @@
               </ol>
               <p id="progress-note" class="small"></p>
             </div>
-            <p id="machine-note" class="muted small" hidden>Sign-Speak's translation is machine-made and never changes here. Edit the English in My journal entry.</p>
+            <p id="machine-note" class="muted small" hidden>Sign-Speak's translation never changes here. Edit the English in My journal entry.</p>
             <div id="machine"></div>
           </div>
 

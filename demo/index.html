@@ -18,14 +18,14 @@
         <div class="card">
           <h2>1. Original video</h2>
           <video id="video" controls playsinline aria-label="Sample journal entry in ASL"></video>
-          <h2>2. Sign-Speak's translation <span class="badge">machine-made</span></h2>
+          <h2>2. Sign-Speak's translation</h2>
           <p class="small muted">Sign-Speak API · <span id="model"></span> · May be wrong</p>
           <button type="button" id="replay" class="btn btn-primary">Replay the translation</button>
           <div id="machine" class="result" role="status" hidden></div>
         </div>
         <div class="card">
           <h2>3. My journal entry</h2>
-          <label for="text">Write or edit your journal entry here. The machine draft goes in first. Nothing on this page is saved.</label>
+          <label for="text">Write or edit your journal entry here. Sign-Speak's draft goes in first. Nothing on this page is saved.</label>
           <textarea id="text" rows="10" placeholder="Replay the translation first."></textarea>
           <section id="changes" class="result" aria-labelledby="changes-title" hidden>
             <h3 id="changes-title">What you changed</h3>

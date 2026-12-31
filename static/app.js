@@ -1,6 +1,6 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const BUILD = 5; // must match server.py
+const BUILD = 6; // must match server.py
 const drafts = new Map(); // entry id -> words not saved yet: { title, text, base, parents }
 const polling = new Set();
 const arrived = new Set(); // entries whose translation finished while this page was open
@@ -327,7 +327,7 @@ function render(refill) {
 
   $("machine").replaceChildren(...e.machine.map((m) => {
     const box = el("div", { className: "result" + (m.stand_in ? " fake" : "") });
-    box.append(el("p", { className: "small muted", textContent: `${m.stand_in ? "STAND-IN, not from Sign-Speak" : "Machine-made by Sign-Speak"} · ${m.model} · ${m.completed ? when(m.completed) : ""} · May be wrong` }));
+    box.append(el("p", { className: "small muted", textContent: `${m.stand_in ? "STAND-IN, not from Sign-Speak" : "Sign-Speak"} · ${m.model} · ${m.completed ? when(m.completed) : ""} · May be wrong` }));
     if (!m.text) box.append(el("p", { textContent: "No signing was found in this video." }));
     else if (m.segments.length) {
       box.append(el("ul", { className: "segments" }, ...m.segments.map((s) => {
@@ -417,7 +417,7 @@ const machineDraft = () => $("text").value.trim() && current.machine.find((m) =>
 function renderDraftNote() {
   const draft = machineDraft();
   $("draft-note").hidden = !draft;
-  setText("draft-note", draft ? `${draft.stand_in ? "STAND-IN draft, not from Sign-Speak." : `This is Sign-Speak's machine draft (${draft.model}).`} It may be wrong. Check it against your video, then make it your journal entry.` : "");
+  setText("draft-note", draft ? `${draft.stand_in ? "STAND-IN draft, not from Sign-Speak." : `This is Sign-Speak's draft (${draft.model}).`} It may be wrong. Check it against your video, then make it your journal entry.` : "");
   $("machine-note").hidden = !current.machine.length;
   renderChanges();
 }
@@ -646,7 +646,7 @@ async function save() {
   try {
     await flush(id);
     if (current && current.id === id && !problems.has(id))
-      saveResult(`✓ Journal entry saved at ${clockTime(new Date())} in ${$("path").textContent}${machineDraft() ? ". It is marked as an unedited machine draft." : ""}`, "green");
+      saveResult(`✓ Journal entry saved at ${clockTime(new Date())} in ${$("path").textContent}${machineDraft() ? `. It is marked: ${current.stand_in ? "stand-in" : "Sign-Speak"} draft, not edited.` : ""}`, "green");
     else if (current && current.id === id) $("save-result").scrollIntoView({ block: "nearest" });
   } finally { $("btn-save").disabled = false; }
 }
@@ -707,7 +707,7 @@ function askDelete() {
   const e = current;
   $("delete-title").textContent = `Delete ${titleOf(e)} from ${when(e.created)}?`;
   $("delete-what").textContent = "This removes " + (e.video ? "the video" + (e.machine.length ? `, ${e.stand_in ? "the stand-in translation" : "Sign-Speak's translation"}` : "") + " and " : "")
-    + `your journal text from your entries. The entry's folder moves to ${dataFolder()}/trash, so you can bring it back.`;
+    + `your journal text from your entries. The entry's folder moves to ${dataFolder()}/trash, so you can bring it back${config.trash_days ? ` within ${config.trash_days} days` : ""}.`;
   $("delete-remote").hidden = !e.video;
   $("delete-remote").textContent = e.uploaded ? "Sign-Speak still has a copy of this video. You can delete that copy too, which cannot be undone."
     : e.consent ? "This app has no record of a copy still at Sign-Speak." : "This video was never sent to Sign-Speak.";
@@ -737,7 +737,7 @@ async function deleteEntry(atSignSpeak) {
     if (current && current.id === e.id) newEntry();
     say(`${titleOf(e)} was deleted from your entries. ` + (atSignSpeak ? "Sign-Speak confirmed its copy is deleted; they say the stored file is purged within 14 days. "
       : result.still_at_sign_speak ? "Sign-Speak still has its copy of the video. To delete that too, bring the entry back, then choose Delete here and at Sign-Speak. " : "")
-      + `You can bring it back from Deleted entries. The entry is in ${dataFolder()}/trash/${e.id}. To remove it for good, delete that folder. `, "green");
+      + `You can bring it back from Deleted entries. The entry is in ${dataFolder()}/trash/${e.id}. To remove it for good, use Empty trash there. `, "green");
     $("message").append(el("button", { type: "button", className: "btn btn-secondary", textContent: "Undo", onclick: () => undoDelete(e.id) }));
     refreshList().catch(() => {});
   } catch (error) {
@@ -782,18 +782,122 @@ async function openTrash() {
   $("trash-folder").textContent = `${dataFolder()}/trash`;
   view("trash-view");
   $("main").focus();
-  try { await refreshTrash(); refreshList(); } catch (error) { say(error.message, "rose"); }
+  trashBox("");
+  $("trash-result").hidden = true;
+  try { showTrash(await post("/api/trash/sweep", {})); refreshList(); } catch (error) { say(error.message, "rose"); }
 }
 
 async function refreshTrash() {
-  const deleted = await api("/api/trash");
-  $("no-trash").hidden = deleted.length > 0;
-  $("trash").replaceChildren(...deleted.map((e) => el("li", {},
-    el("div", {}, e.title || "Untitled entry", el("span", { className: "small muted", textContent: `${when(e.created)} · ${e.video ? "Video" : "Written, no video"} · ${e.id}` })),
+  showTrash(await api("/api/trash"));
+}
+
+let trash = { entries: [], days: 0 }; // what this page lists; only these can be emptied from here
+const count = (n) => `${n} ${n === 1 ? "entry" : "entries"}`;
+const day = (iso) => new Date(iso).toLocaleDateString([], { dateStyle: "medium" });
+
+function showTrash(state) {
+  trash = state;
+  config.trash_days = state.days;
+  $("trash-days").value = state.days;
+  $("btn-empty").disabled = !state.entries.length;
+  const notes = [];
+  if ((state.removed || []).length) {
+    state.removed.forEach(forgetDraft);
+    notes.push(`${count(state.removed.length)} removed for good.` + (state.left_at_sign_speak ? ` Sign-Speak still has ${state.left_at_sign_speak === 1 ? "a copy of 1 video" : `copies of ${state.left_at_sign_speak} videos`}.` : ""));
+  }
+  (state.kept || []).forEach((k) => notes.push(`Kept in the trash: ${titleOf(k)}. ${k.reason}`));
+  if (state.leftovers) notes.push(`Some files of ${count(state.leftovers)} could not be removed, probably because they are open in another program. Close them and open Deleted entries again. The app will finish removing them.`);
+  if (state.unreadable) notes.push(`${state.unreadable === 1 ? "1 folder" : `${state.unreadable} folders`} in ${dataFolder()}/trash could not be read as an entry, so the app leaves it alone.`);
+  if (notes.length) {
+    $("trash-result").replaceChildren(...notes.map((text) => el("p", { textContent: text })));
+    $("trash-result").className = "banner " + ((state.kept || []).length || state.leftovers || state.unreadable ? "amber" : "green");
+    $("trash-result").hidden = false;
+  }
+  $("no-trash").hidden = state.entries.length > 0;
+  $("trash").replaceChildren(...state.entries.map((e) => el("li", {},
+    el("div", {}, e.title || "Untitled entry",
+      el("span", { className: "small muted", textContent: `From ${when(e.created)} · ${e.video ? "Video" : "Written, no video"}` }),
+      el("span", { className: "small muted", textContent: (e.deleted ? `Deleted ${when(e.deleted)}` : "Deletion date not recorded")
+        + (!e.remove_on ? "" : e.uploaded ? " · Not removed automatically: a copy is still recorded at Sign-Speak" : ` · To be removed on ${day(e.remove_on)}`) })),
     el("button", { type: "button", className: "btn btn-secondary", textContent: "Restore", ariaLabel: `Restore ${titleOf(e)} from ${when(e.created)}`, onclick: (event) => restore(e, event.target) }))));
 }
 
+// Words of a removed entry must not stay behind in this browser either.
+function forgetDraft(id) {
+  clearTimeout(timers.get(id));
+  drafts.delete(id);
+  problems.delete(id);
+  unkept.delete(id);
+  try { Object.keys(localStorage).filter((k) => k.startsWith(`${STORE}${id}/`)).forEach((k) => localStorage.removeItem(k)); } catch { /* no storage */ }
+}
+
+// One confirmation box for both kinds of permanent removal. No title hides it.
+function trashBox(title, lines = [], buttons = []) {
+  $("trash-box").hidden = !title;
+  if (!title) return;
+  $("trash-box-title").textContent = title;
+  $("trash-box-text").replaceChildren(...lines.map((text) => el("p", { textContent: text })));
+  $("trash-box-buttons").replaceChildren(
+    ...buttons.map(([textContent, onclick]) => el("button", { type: "button", className: "btn btn-danger", textContent, onclick })),
+    el("button", { type: "button", id: "btn-trash-cancel", className: "btn btn-secondary", textContent: "Cancel", onclick: cancelTrashBox }));
+  $("trash-box").scrollIntoView({ block: "nearest" });
+  $("btn-trash-cancel").focus();
+}
+function cancelTrashBox() {
+  const back = $(trashBox.from);
+  trashBox("");
+  $("trash-days").value = trash.days;
+  back.focus();
+}
+
+const shown = (entries) => entries.map(({ id, deleted }) => ({ id, deleted }));
+const whatGoes = (entries) => {
+  const videos = entries.filter((e) => e.video).length;
+  return `${videos ? `${videos === 1 ? "1 video" : `${videos} videos`} and all the text and translations` : "All the text"} in ${entries.length === 1 ? "this entry" : "these entries"} will be removed from this computer. This cannot be undone.`;
+};
+
+function askEmpty() {
+  const { entries } = trash, there = entries.filter((e) => e.uploaded).length;
+  trashBox.from = "btn-empty";
+  const lines = [whatGoes(entries)];
+  if (there) lines.push(`${count(there)} still ${there === 1 ? "has" : "have"} a copy recorded at Sign-Speak. If they do not confirm that a copy is deleted, that entry stays in the trash. If you remove here only, their copy stays, and this app can no longer delete it.`);
+  trashBox(`Remove ${count(entries.length)} for good?`, lines, there
+    ? [["Remove here and at Sign-Speak", () => changeTrash("/api/trash/empty", { listed: shown(entries), sign_speak: "delete" })],
+      ["Remove here only", () => changeTrash("/api/trash/empty", { listed: shown(entries), sign_speak: "leave" })]]
+    : [["Remove for good", () => changeTrash("/api/trash/empty", { listed: shown(entries), sign_speak: null })]]);
+}
+
+async function changeTrash(path, body) {
+  const controls = [...$("trash-view").querySelectorAll("button, select")];
+  controls.forEach((c) => { c.disabled = true; });
+  $("trash-result").hidden = true;
+  let next = body.days === undefined ? "trash-title" : "trash-days";
+  try {
+    const state = await post(path, body);
+    trashBox("");
+    showTrash(state);
+    if (state.confirm) {
+      $("trash-days").value = body.days;
+      trashBox.from = "trash-days";
+      trashBox(`Remove ${count(state.confirm.length)} for good now?`,
+        [`${state.confirm.length === 1 ? "This entry was" : "These entries were"} deleted more than ${body.days} days ago: ${state.confirm.map(titleOf).join(", ")}.`, whatGoes(state.confirm)],
+        [["Turn on and remove now", () => changeTrash(path, { days: body.days, confirmed: shown(state.confirm) })]]);
+      next = "btn-trash-cancel";
+    }
+  } catch (error) {
+    say(error.message, "rose");
+    trashBox("");
+    $("trash-days").value = trash.days;
+  } finally {
+    controls.forEach((c) => { c.disabled = false; });
+    $("btn-empty").disabled = !trash.entries.length;
+    $(next).focus();
+  }
+}
+
 async function restore(e, button) {
+  trashBox("");
+  $("trash-days").value = trash.days;
   button.disabled = true;
   try {
     await post(`/api/entries/${e.id}/restore`, {});
@@ -837,6 +941,9 @@ $("model").onchange = renderTranslateButton;
 $("btn-translate").onclick = translate;
 $("btn-delete").onclick = askDelete;
 $("btn-trash").onclick = openTrash;
+$("btn-empty").onclick = askEmpty;
+$("trash-days").onchange = () => changeTrash("/api/trash/days", { days: Number($("trash-days").value), confirmed: [] });
+$("trash-box").onkeydown = (e) => { if (e.key === "Escape") cancelTrashBox(); };
 $("btn-write").onclick = writeEntry;
 $("search").oninput = renderList;
 $("btn-clear-search").onclick = () => { $("search").value = ""; renderList(); $("search").focus(); };

@@ -140,4 +140,10 @@ ins { color: #6ee7b7; text-decoration: underline 2px; text-underline-offset: 3px
 #conflict { border-color: var(--rose); }
 #conflict h3 { font-size: 1rem; margin: 0 0 6px; }
 #conflict-text { white-space: pre-wrap; max-height: 40vh; overflow: auto; }
+
+.trash-tools { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; }
+.trash-tools label { margin-top: 0; }
+#trash-box, #trash-result { margin: 12px 0; scroll-margin: 40px; }
+#trash-box h2 { margin: 0 0 6px; }
+#trash-box p, #trash-result p { margin: 0 0 6px; }
 .wrap { max-width: 1400px; margin: 0 auto; padding: 16px 18px; }

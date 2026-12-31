@@ -83,7 +83,7 @@ Our clips were short (32 and 40 seconds), so we did not test the long-video clai
 
 - **Write an entry**, on the New entry screen, starts an entry with no video. Nothing is sent to Sign-Speak.
 - **Search**, above the list of entries, finds words in titles, journal text and translations, and dates such as "Dec 30".
-- **Deleted entries**, under the list, shows what you deleted. **Restore** brings an entry back.
+- **Deleted entries**, under the list, shows what you deleted. **Restore** brings an entry back. **Empty trash** removes them for good, after asking. Automatic removal after 7, 30 or 90 days is off until you choose it.
 
 To delete an entry, open it and press **Delete entry** under your journal text. The app asks first and moves the entry to `data/trash/`. **Undo** brings it back.
 
@@ -100,7 +100,7 @@ To stop the app, press Ctrl+C in the terminal.
 | Record | A 3, 2, 1 countdown, then a red border and a timer |
 | Use this video | "Video saved." and the entry opens |
 | Translate | A box under the button with a timer and three steps: Upload, Check video, Translate |
-| Finished | "✓ Translation finished". The English is in **My journal entry**, marked as a machine draft |
+| Finished | "✓ Translation finished". The English is in **My journal entry**, marked as Sign-Speak's draft |
 | Type in your journal entry | "Unsaved changes", then "Saved at" the time, about a second after you stop |
 | Save entry | A green line under the button: "✓ Journal entry saved at" the time, and the file's location. Below it, **What you changed** compares your journal entry with Sign-Speak's translation |
 
@@ -128,13 +128,13 @@ Your entry is in `data/entries/`, in its own folder. `entry.md` links the video,
 - Each translation uses your Sign-Speak credit. In our runs, the billed time was the length of the video, once for each model. See Sign-Speak's site for prices.
 - To delete an upload, open the entry, press **Delete entry** and choose **Delete here and at Sign-Speak**. To keep the entry on your computer, press **Undo** afterwards. They say the file is purged within 14 days, and that translations are kept for 30 days. Deleting does not undo any training use.
 - Your key stays in the app on your computer and is sent only to Sign-Speak.
-- A deleted entry stays in `data/trash/` until you delete its folder there. That includes the video.
+- A deleted entry stays in `data/trash/` until you empty the trash in **Deleted entries**, or until the automatic removal you chose. That includes the video.
 
 ## 7. What was tested
 
 **Tested with the real Sign-Speak API:** the key check, upload, all four IRIS 5 models on one clip, a real webcam recording translated in the app and saved, and deleting an upload from the command line.
 
-**Tested without the API:** browser-recorded MP4 and WebM, uploading a file, written entries, search, automatic saving, deleting and restoring, keyboard use, wide and narrow screens, reduced motion, failure and resume, and offline tests (`python -m unittest discover tests`).
+**Tested without the API:** browser-recorded MP4 and WebM, uploading a file, written entries, search, automatic saving, deleting, restoring and emptying the trash, keyboard use, wide and narrow screens, reduced motion, failure and resume, and offline tests (`python -m unittest discover tests`).
 
 **Tested on:** Windows 11 with Python 3.12 and Chromium-based browsers.
 
