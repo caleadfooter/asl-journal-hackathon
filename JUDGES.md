@@ -4,13 +4,13 @@
 
 You sign a journal entry in ASL to your webcam.
 Sign-Speak IRIS 5 turns it into an English draft, and you correct it.
-Your video, the machine transcript, your own text and what you changed are saved on your computer.
+Your video, Sign-Speak's translation, your journal entry and what you changed are saved on your computer.
 
 ## 2. Try it with no key (1 minute)
 
 1. Open https://caleadfooter.github.io/asl-journal-hackathon/
 2. Play the video.
-3. Press **Replay the translation**. The English lines appear, and the text box fills in.
+3. Press **Replay the translation**. The English lines appear, and **My journal entry** fills in.
 4. Click a line to jump to that moment in the video.
 5. Edit the text. **What you changed** shows removed words struck through and added words underlined, and the saved journal entry changes as you type.
 
@@ -66,7 +66,7 @@ Steps:
 6. Press **Record with webcam** and allow the camera. Press **Start recording**, sign, then press **Stop recording**. Or press **Upload a video** and choose a file.
 7. Watch it, then press **Use this video**. **Record again** starts over.
 8. Read the notice beside the button, then press **Translate to English**. Pressing it is your agreement to send the video.
-9. Correct the English under **Edit your transcript here**, add a title, and press **Save entry**. The machine copy on the left cannot be edited; its **Edit this translation** button takes you to the text box.
+9. Correct the English under **Write or edit your journal entry here**, add a title, and press **Save entry**. Sign-Speak's translation cannot be edited; its **Edit this translation** button takes you to **My journal entry**.
 
 **Which model?** Keep `iris.5.glance`, or choose another before step 8. A line under the selector describes your choice:
 
@@ -92,12 +92,12 @@ To stop the app, press Ctrl+C in the terminal.
 | Record | A 3, 2, 1 countdown, then a red border and a timer |
 | Use this video | "Video saved." and the entry opens |
 | Translate | A box under the button with a timer and three steps: Upload, Check video, Translate |
-| Finished | "✓ Translation finished". The English is in the text box, marked as a machine draft |
-| Save | A green line under the button: "✓ Entry saved at" the time, and the file's location. Below it, **What you changed** compares your text with the machine draft |
+| Finished | "✓ Translation finished". The English is in **My journal entry**, marked as a machine draft |
+| Save | A green line under the button: "✓ Journal entry saved at" the time, and the file's location. Below it, **What you changed** compares your journal entry with Sign-Speak's translation |
 
 **How long it takes:** translation can take a few minutes, so watch the timer. In our five real runs, Sign-Speak took about 35 to 45 seconds for clips of 32 and 40 seconds. Upload time depends on your connection.
 
-Your entry is in `data/entries/`, in its own folder. `entry.md` links the video, the unchanged machine transcript, your text and your changes. `changes.diff` holds the changes on their own.
+Your entry is in `data/entries/`, in its own folder. `entry.md` links the video, Sign-Speak's unchanged translation, your journal entry and your changes. `changes.diff` holds the changes on their own.
 
 ## 5. If something goes wrong
 
@@ -107,7 +107,7 @@ Your entry is in `data/entries/`, in its own folder. `entry.md` links the video,
 - **"The camera could not start."** Allow the camera for this page in the browser, close other apps that use it, and try again. Or press **Upload a video**.
 - **"No API key found."** Stop the app, set the key again in the same terminal, and start the app from there.
 - **"Port 8765 is in use."** Run `python server.py --port 8766` and open http://127.0.0.1:8766.
-- **"The app was updated, but the server is still the old one."** Save your text, stop the server with Ctrl+C, start it again, and reload the page.
+- **"The app was updated, but the server is still the old one."** Save your journal entry, stop the server with Ctrl+C, start it again, and reload the page.
 - **"This page is out of date."** Copy any unsaved text, then reload the page.
 - **"This video has data the app cannot check for location details."** Nothing was sent. Record with the webcam, or export the video again. Some phone videos cause this.
 
@@ -116,7 +116,7 @@ Your entry is in `data/entries/`, in its own folder. `entry.md` links the video,
 - A video goes to Sign-Speak only when you press **Translate to English**, or **Translate again with this model** if Sign-Speak no longer has a copy. Pressing means that you and everyone in the video agree. Sign-Speak may keep it and train on it permanently, and this cannot be undone.
 - Before sending, the app removes location, camera and date tags from a temporary copy. It does not check the picture or sound. Webcam recordings have no sound; an uploaded video's sound is sent.
 - Each translation uses your Sign-Speak credit. In our runs, the billed time was the length of the video, once for each model. See Sign-Speak's site for prices.
-- To delete an upload, open the entry and press **Delete the copy at Sign-Speak**. They say the file is purged within 14 days, and that transcripts are kept for 30 days. Deleting does not undo any training use.
+- To delete an upload, open the entry and press **Delete the copy at Sign-Speak**. They say the file is purged within 14 days, and that translations are kept for 30 days. Deleting does not undo any training use.
 - Your key stays in the app on your computer and is sent only to Sign-Speak.
 - To delete an entry from your computer, delete its folder in `data/entries/`.
 

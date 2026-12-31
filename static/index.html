@@ -54,7 +54,7 @@
 
       <section id="entry-view" aria-labelledby="entry-heading" hidden>
         <h1 id="entry-heading" class="sr-only">Journal entry</h1>
-        <p id="entry-stand-in" class="banner amber" hidden><strong>Stand-in entry.</strong> The machine transcript below is made up, not from Sign-Speak.</p>
+        <p id="entry-stand-in" class="banner amber" hidden><strong>Stand-in entry.</strong> The translation below is made up, not from Sign-Speak.</p>
         <div class="columns">
           <div class="card">
             <h2>1. Original video</h2>
@@ -67,7 +67,7 @@
               <button type="button" class="btn btn-ghost speed" data-speed="1" aria-pressed="true">1×</button>
             </div>
 
-            <h2>2. Machine transcript <span class="badge">machine-made</span></h2>
+            <h2>2. Sign-Speak's translation <span class="badge">machine-made</span></h2>
             <div id="translate-box">
               <label for="model">Model</label>
               <select id="model" aria-describedby="model-about"></select>
@@ -87,18 +87,18 @@
               </ol>
               <p id="progress-note" class="small"></p>
             </div>
-            <p id="machine-note" class="muted small" hidden>This machine copy never changes. Edit the English in My transcript.</p>
+            <p id="machine-note" class="muted small" hidden>Sign-Speak's translation is machine-made and never changes here. Edit the English in My journal entry.</p>
             <div id="machine"></div>
             <button type="button" id="btn-delete-upload" class="btn btn-ghost" hidden>Delete the copy at Sign-Speak</button>
           </div>
 
           <div class="card">
-            <h2>3. My transcript <span id="save-state" class="badge"></span></h2>
+            <h2>3. My journal entry <span id="save-state" class="badge"></span></h2>
             <label for="title">Title</label>
             <input type="text" id="title" maxlength="200" placeholder="Untitled entry">
-            <label for="text">Edit your transcript here</label>
+            <label for="text">Write or edit your journal entry here</label>
             <p id="draft-note" class="banner amber small" role="status" hidden></p>
-            <textarea id="text" rows="12" placeholder="Write here, or translate the video and the English appears here."></textarea>
+            <textarea id="text" rows="12" placeholder="Write your journal entry, or translate your video and the English appears here."></textarea>
             <div class="row">
               <button type="button" id="btn-save" class="btn btn-primary">Save entry</button>
               <span class="muted small">or Ctrl+S</span>

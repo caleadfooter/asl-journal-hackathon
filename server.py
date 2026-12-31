@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent
 STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/style.css": ("style.css", "text/css")}
 ENTRY_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}")
-BUILD = 2  # raise together with BUILD in static/app.js when the two must match
+BUILD = 3  # raise together with BUILD in static/app.js when the two must match
 MAX_VIDEO = 500 * 1024 * 1024
 MAX_JSON = 1024 * 1024
 STAND_IN_NOTE = "STAND-IN TEXT. This did not come from Sign-Speak."
@@ -241,15 +241,18 @@ class Journal:
         body = " ".join(marks[op].format(text) for op, text in changes["parts"])
         count = f"{plural(changes['removed'])} removed, {plural(changes['added'])} added" \
             if changes["removed"] or changes["added"] else "No changes"
+        stand_in = read_json(folder / "meta.json")["stand_in"]
+        name = "Stand-in translation" if stand_in else "Sign-Speak's translation"
         tmp = folder / "changes.tmp"
-        tmp.write_bytes((f"--- {changes['file']} (text by {changes['model']})\n+++ transcript.txt\n"
+        tmp.write_bytes((f"--- {name} by {changes['model']} ({changes['file']})\n"
+                         "+++ My journal entry (transcript.txt)\n"
                          f"# Word diff: [-removed-] {{+added+}}. {count}.\n\n{body}\n").encode("utf-8"))
         signspeak.replace(tmp, path)
 
         def plain(text):  # shown as written, not as Markdown or HTML
             return re.sub(r"([\\`*_~\[\]#|])", r"\\\1", text).replace("&", "&amp;").replace("<", "&lt;")
         marks = {"same": "{}", "removed": "<del>{}</del>", "added": "<ins>{}</ins>"}
-        lines = ["## Changes", "", f"Compared with the machine draft by `{changes['model']}`: {count}.", ""]
+        lines = ["## Changes", "", f"{name}, by `{changes['model']}`, compared with my journal entry: {count}.", ""]
         if count != "No changes":
             lines += [" ".join(marks[op].format(plain(text)) for op, text in changes["parts"]), "",
                       "Struck through: removed. Underlined: added.", ""]
@@ -263,22 +266,23 @@ class Journal:
                  *([f"edited: {meta['edited']}"] if meta.get("edited") else []),
                  *(["stand_in: true"] if meta["stand_in"] else []), "---", "", f"# {title}", ""]
         if meta["stand_in"]:
-            lines += ["> **Stand-in entry.** Any machine transcript here is made up, not from Sign-Speak.", ""]
+            lines += ["> **Stand-in entry.** Any translation here is made up, not from Sign-Speak.", ""]
         lines += [f"[Original signed video]({meta['video']})", ""]
         machine = self.machine(folder)
         if text.exists():
             words = text.read_text(encoding="utf-8")
             draft = next((m for m in machine if m["text"].strip() and m["text"].split() == words.split()), None)
             changes = self.changes(meta, folder)
-            lines += [f"## Transcript (machine draft, not edited)\n\nSaved exactly as `{draft['model']}` wrote it. "
-                      "It may be wrong." if draft else "## My transcript", "",
-                      words, "", "[Transcript file](transcript.txt)", ""]
+            lines += [f"## Journal entry (machine draft, not edited)\n\nSaved exactly as `{draft['model']}` wrote it. "
+                      "It may be wrong." if draft else "## My journal entry", "",
+                      words, "", "[Journal entry text](transcript.txt)", ""]
             lines += self.write_changes(folder, changes)
         else:
-            lines += ["## My transcript", "", "_Not written yet._", ""]
+            lines += ["## My journal entry", "", "_Not written yet._", ""]
         for item in machine:
             source = "STAND-IN, not from Sign-Speak" if item["stand_in"] else "Sign-Speak API"
-            lines += ["## Machine transcript (unedited)", "",
+            lines += ["## Stand-in translation (made up)" if item["stand_in"]
+                      else "## Sign-Speak's translation (machine-made, unchanged)", "",
                       f"Machine-made by `{item['model']}`, {source}, {item['completed']}. It may be wrong.", "",
                       *["> " + line for line in item["text"].splitlines()], "",
                       f"[Untouched reply]({item['file']})", ""]
@@ -491,7 +495,7 @@ class Handler(BaseHTTPRequestHandler):
         body = self.body()
         if action == "save":
             if not isinstance(body.get("title"), str) or not isinstance(body.get("text"), str):
-                raise Problem(400, "The title or transcript is missing.")
+                raise Problem(400, "The title or journal entry is missing.")
             journal.save(entry_id, body["title"], body["text"], **{k: body[k] for k in ("base",) if k in body})
         elif action == "translate":
             # A tab left open from the other mode must never start a translation.

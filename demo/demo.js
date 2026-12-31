@@ -11,8 +11,8 @@ if (r) {
   $("video").src = r.video;
   const markdown = () => {
     const heading = $("text").value.trim() === r.text.trim()
-      ? `## Transcript (machine draft, not edited)\n\nSaved exactly as \`${r.model}\` wrote it. It may be wrong.` : "## My transcript";
-    $("markdown").textContent = `# Journal entry\n\n[Original signed video](original${r.video.slice(r.video.lastIndexOf("."))})\n\n${heading}\n\n${$("text").value || "_Not written yet._"}\n\n## Machine transcript (unedited)\n\nMachine-made by \`${r.model}\`, Sign-Speak API, ${r.completed}. It may be wrong.\n\n${r.text.split("\n").map((l) => "> " + l).join("\n")}\n`;
+      ? `## Journal entry (machine draft, not edited)\n\nSaved exactly as \`${r.model}\` wrote it. It may be wrong.` : "## My journal entry";
+    $("markdown").textContent = `# Journal entry\n\n[Original signed video](original${r.video.slice(r.video.lastIndexOf("."))})\n\n${heading}\n\n${$("text").value || "_Not written yet._"}\n\n## Sign-Speak's translation (machine-made, unchanged)\n\nMachine-made by \`${r.model}\`, Sign-Speak API, ${r.completed}. It may be wrong.\n\n${r.text.split("\n").map((l) => "> " + l).join("\n")}\n`;
   };
   // Word-level difference from the machine draft (longest common subsequence).
   const diff = (a, b) => {
@@ -32,7 +32,7 @@ if (r) {
     const count = (tag) => { const n = parts.filter((p) => p[0] === tag).length; return `${n} word${n === 1 ? "" : "s"}`; };
     const same = parts.every((p) => p[0] === "span");
     $("changes").hidden = !$("text").value.trim();
-    $("changes-count").textContent = same ? "No changes yet. Edit the text above to see them here." : `Compared with the machine draft: ${count("del")} removed, ${count("ins")} added.`;
+    $("changes-count").textContent = same ? "No changes yet. Edit the text above to see them here." : `Compared with Sign-Speak's translation: ${count("del")} removed, ${count("ins")} added.`;
     $("changes-text").replaceChildren(...parts.flatMap(([tag, text]) => {
       const node = document.createElement(tag);
       node.textContent = text;

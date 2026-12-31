@@ -473,7 +473,7 @@ def main():
             print("  billed seconds:", (result.get("usage") or {}).get("input_seconds"))
             if client.limits:
                 print("  key quota (seconds):", client.limits)
-            print("  transcript:", result["text"])
+            print("  translation:", result["text"])
         print(f"\nRaw replies: {folder.relative_to(ROOT).as_posix()}/")
     except ApiError as error:
         sys.exit("Stopped: " + str(error))

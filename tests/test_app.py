@@ -392,14 +392,16 @@ class ServerTests(Base):
         entry = save(text="video <B> *now*", base="iris.5.glimpse")[1]
         self.assertEqual(entry["changes"]["parts"], [["same", "video"], ["removed", "A"], ["added", "<B> *now*"]])
         self.assertEqual((entry["changes"]["removed"], entry["changes"]["added"]), (1, 2))
-        self.assertIn("draft by `iris.5.glimpse-2026`: 1 word removed, 2 words added.", entry["markdown"])
+        self.assertIn("Sign-Speak's translation, by `iris.5.glimpse-2026`, compared with my journal entry: "
+                      "1 word removed, 2 words added.", entry["markdown"])
         self.assertIn(r"video <del>A</del> <ins>&lt;B> \*now\*</ins>", entry["markdown"])
         diff = (folder / "changes.diff").read_text(encoding="utf-8")
-        self.assertIn("--- machine/iris.5.glimpse.json", diff)
+        self.assertIn("--- Sign-Speak's translation by iris.5.glimpse-2026 (machine/iris.5.glimpse.json)\n"
+                      "+++ My journal entry (transcript.txt)\n", diff)
         self.assertIn("video [-A-] {+<B> *now*+}", diff)
         self.assertEqual((folder / "machine/iris.5.glimpse.json").read_bytes(), raw)
         entry = save(text="video  A\n", base="iris.5.glance")[1]
-        self.assertIn("draft by `iris.5.glance-2026`: No changes.", entry["markdown"])
+        self.assertIn("by `iris.5.glance-2026`, compared with my journal entry: No changes.", entry["markdown"])
         entry = save(text="all my own", base=None)[1]  # not started from a draft
         self.assertIsNone(entry["changes"])
         self.assertNotIn("## Changes", entry["markdown"])
@@ -421,18 +423,27 @@ class ServerTests(Base):
         self.assertIn("0 words removed, 1 word added", entry["markdown"])
         self.assertTrue((folder / "changes.diff").exists())
 
+    def test_people_never_see_the_word_transcript(self):
+        entry_id = self.new()
+        self.translate(entry_id)
+        self.finish(entry_id)
+        entry = self.ask("POST", f"/api/entries/{entry_id}/save", {"title": "", "text": "x", "base": "iris.5.glance"})[1]
+        self.assertNotRegex(entry["markdown"].replace("(transcript.txt)", ""), "(?i)transcript")
+        for name in ("static/index.html", "demo/index.html", "JUDGES.md", "README.md", "SUBMISSION.md", "VIDEO_SCRIPT.md"):
+            self.assertNotRegex((server.ROOT / name).read_text(encoding="utf-8"), "(?i)transcript", name)
+
     def test_page_and_server_builds_match(self):
         script = (server.ROOT / "static" / "app.js").read_text(encoding="utf-8")
         self.assertIn(f"const BUILD = {server.BUILD};", script)
 
-    def test_unedited_draft_is_not_called_my_transcript(self):
+    def test_unedited_draft_is_not_called_my_journal_entry(self):
         entry_id = self.new()
         self.translate(entry_id)
         self.finish(entry_id)
         for text, mine in (("video A\n", False), ("video A, corrected", True)):
             entry = self.ask("POST", f"/api/entries/{entry_id}/save", {"title": "", "text": text})[1]
-            self.assertEqual("## My transcript" in entry["markdown"], mine)
-            self.assertEqual("## Transcript (machine draft, not edited)" in entry["markdown"], not mine)
+            self.assertEqual("## My journal entry" in entry["markdown"], mine)
+            self.assertEqual("## Journal entry (machine draft, not edited)" in entry["markdown"], not mine)
 
     def test_two_entries_do_not_cross(self):
         a, b = self.new(MP4), self.new(WEBM)
@@ -520,6 +531,8 @@ class ServerTests(Base):
         self.assertTrue(entry["machine"][0]["stand_in"])
         self.assertIn("STAND-IN", entry["machine"][0]["text"])
         self.assertIn("Stand-in entry", entry["markdown"])
+        self.assertIn("## Stand-in translation (made up)", entry["markdown"])
+        self.assertNotIn("Sign-Speak's translation", entry["markdown"])
         raw = journal.entries / entry_id / "machine/iris.5.glance.json"
         with self.assertRaises(SystemExit):
             build_demo.public_result(json.loads(raw.read_text()))

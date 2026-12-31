@@ -5,8 +5,8 @@ Keep a journal in ASL. Sign to your webcam, get an English draft from Sign-Speak
 Each entry keeps three things separate, linked from one Markdown file:
 
 1. the original signed video,
-2. the untouched machine transcript, labelled with its model and time,
-3. your own edited transcript, with a word-by-word record of what you changed.
+2. Sign-Speak's translation, machine-made and never changed, labelled with its model and time,
+3. your journal entry in English, with a word-by-word record of what you changed.
 
 Judges: see [JUDGES.md](JUDGES.md).
 
@@ -32,9 +32,9 @@ You need Python 3.10 or newer, a current Chrome or Edge, and a Sign-Speak API ke
 3. Start the app: `python server.py`
 4. Open http://127.0.0.1:8765
 
-Press **Record with webcam**, sign, stop, review, then **Use this video**. Read the notice beside the button, then press **Translate to English**. Pressing it is your agreement to send the video. This can take a few minutes; a timer and the current step show that it is working. The English goes into the text box as a machine draft, unless you have already written there. Correct it, then press **Save entry**. If you save it unedited, `entry.md` says so.
+Press **Record with webcam**, sign, stop, review, then **Use this video**. Read the notice beside the button, then press **Translate to English**. Pressing it is your agreement to send the video. This can take a few minutes; a timer and the current step show that it is working. The English goes into **My journal entry** as a machine draft, unless you have already written there. Correct it, then press **Save entry**. If you save it unedited, `entry.md` says so.
 
-The machine copy never changes. **Edit this translation** puts it in your text box, and asks first if other words are there. After saving, **What you changed** shows removed words struck through and added words underlined. The same record is in `entry.md` and in `changes.diff`, compared with the draft your text started from. Spacing changes are not counted. **Upload a video** takes an MP4, MOV or WebM file instead.
+Sign-Speak's translation never changes. **Edit this translation** puts it in **My journal entry**, and asks first if other words are there. After saving, **What you changed** shows removed words struck through and added words underlined. The same record is in `entry.md` and in `changes.diff`, compared with the translation your journal entry started from. Spacing changes are not counted. **Upload a video** takes an MP4, MOV or WebM file instead.
 
 On macOS and Linux the command may be `python3`.
 
