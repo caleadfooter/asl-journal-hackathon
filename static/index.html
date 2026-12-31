@@ -32,28 +32,36 @@
   </main>
 
   <div id="app" class="layout">
-    <nav class="card sidebar" aria-labelledby="entries-title">
-      <h2 id="entries-title">Entries</h2>
-      <div id="search-box" role="search" hidden>
-        <label for="search">Search</label>
-        <input type="text" id="search" autocomplete="off" placeholder="Words or a date">
-        <p id="search-status" class="small" role="status"></p>
-        <button type="button" id="btn-clear-search" class="btn btn-ghost" hidden>Clear search</button>
-      </div>
-      <button type="button" id="btn-clear-tag" class="btn btn-ghost" hidden></button>
-      <ul id="entries"></ul>
-      <p id="no-entries" class="muted" hidden>No entries yet.</p>
-      <button type="button" id="btn-calendar" class="btn btn-ghost">Calendar</button>
-      <button type="button" id="btn-tags" class="btn btn-ghost">Tags</button>
-      <button type="button" id="btn-export-all" class="btn btn-ghost">Export or print</button>
-      <button type="button" id="btn-trash" class="btn btn-ghost">Deleted entries</button>
-      <button type="button" id="btn-settings" class="btn btn-ghost">Settings</button>
+    <nav class="sidebar" aria-label="Journal">
+      <button type="button" id="btn-home" class="nav" aria-current="page">Entries <span id="nav-alert" class="badge rose" hidden>Not saved</span></button>
+      <button type="button" id="btn-calendar" class="nav">Calendar</button>
+      <button type="button" id="btn-tags" class="nav">Tags</button>
+      <button type="button" id="btn-trash" class="nav">Deleted entries</button>
+      <button type="button" id="btn-export-all" class="nav">Export or print</button>
+      <button type="button" id="btn-settings" class="nav">Settings</button>
     </nav>
 
     <main id="main" tabindex="-1">
-      <section id="new-view" class="card" aria-labelledby="new-title">
+      <section id="home-view" aria-labelledby="home-title">
+        <h1 id="home-title">My journal</h1>
+        <div id="search-box" role="search" hidden>
+          <label for="search">Search</label>
+          <input type="text" id="search" autocomplete="off" placeholder="Words or a date">
+          <p id="search-status" class="small" role="status"></p>
+          <button type="button" id="btn-clear-search" class="btn btn-ghost" hidden>Clear search</button>
+        </div>
+        <button type="button" id="btn-clear-tag" class="btn btn-ghost" hidden></button>
+        <div id="entries"></div>
+        <div id="no-entries" class="card empty" hidden>
+          <h2>Your journal starts here</h2>
+          <p>Sign an entry to your webcam, upload a video, or write one.</p>
+          <button type="button" id="btn-first" class="btn btn-primary">Make your first entry</button>
+        </div>
+      </section>
+
+      <section id="new-view" class="card" aria-labelledby="new-title" hidden>
         <h1 id="new-title">New entry</h1>
-        <p>Sign to your webcam, or upload a video you already have. It is saved on this computer. Nothing is sent to Sign-Speak until you press Translate.</p>
+        <p>What would you like to remember? Sign to your webcam, or upload a video you already have. It is saved on this computer. Nothing is sent to Sign-Speak until you press Translate.</p>
         <div id="recorder">
         <div id="stage" class="stage">
           <video id="camera" muted playsinline hidden aria-label="Camera preview, mirrored"></video>
@@ -100,7 +108,7 @@
         </section>
         <div id="trash-result" class="banner" role="status" hidden></div>
         <ul id="trash" class="trash"></ul>
-        <p id="no-trash" class="muted" hidden>No deleted entries.</p>
+        <p id="no-trash" class="muted" hidden>Nothing here. Entries you delete wait here until you remove them.</p>
       </section>
 
       <section id="calendar-view" class="card" aria-labelledby="calendar-title" hidden>
@@ -111,7 +119,7 @@
           <button type="button" id="btn-month-next" class="btn btn-secondary" aria-label="Next month">→</button>
           <button type="button" id="btn-today" class="btn btn-ghost">Today</button>
         </div>
-        <p id="calendar-filter" class="small muted" hidden></p>
+        <p id="calendar-filter" class="small muted" hidden><span id="calendar-filter-text"></span> <button type="button" id="btn-calendar-all" class="btn btn-ghost">Show all</button></p>
         <table id="month" class="month" aria-labelledby="month-name"><thead></thead><tbody></tbody></table>
         <h2 id="day-name" tabindex="-1"></h2>
         <ul id="day-entries" class="entry-list"></ul>
@@ -173,11 +181,30 @@
       </section>
 
       <section id="entry-view" aria-labelledby="entry-heading" hidden>
-        <h1 id="entry-heading" class="sr-only">Journal entry</h1>
+        <header class="entry-head">
+          <h1 id="entry-heading" class="sr-only">Journal entry</h1>
+          <div class="date-line">
+            <span id="entry-date" class="entry-date"></span>
+            <button type="button" id="btn-date" class="btn btn-ghost">Change date</button>
+            <span id="entry-created" class="small muted" hidden></span>
+          </div>
+          <div id="date-box" class="result" role="group" aria-label="Change date" hidden>
+            <label for="date-input">Date and time of this entry</label>
+            <input type="datetime-local" id="date-input" min="1900-01-01T00:00" max="2100-12-31T23:59">
+            <p id="date-error" class="small" role="alert" hidden></p>
+            <div class="row">
+              <button type="button" id="btn-date-save" class="btn btn-primary">Save date</button>
+              <button type="button" id="btn-date-original" class="btn btn-secondary">Use the creation date</button>
+              <button type="button" id="btn-date-cancel" class="btn btn-ghost">Cancel</button>
+            </div>
+          </div>
+          <label for="title" class="sr-only">Title</label>
+          <input type="text" id="title" maxlength="200" placeholder="Untitled entry">
+        </header>
         <p id="entry-stand-in" class="banner amber" hidden><strong>Stand-in entry.</strong> The translation below is made up, not from Sign-Speak.</p>
         <div id="columns" class="columns">
           <div id="video-card" class="card">
-            <h2>1. Original video</h2>
+            <h2 class="sr-only">Original video</h2>
             <video id="video" controls playsinline aria-label="Original signed video"></video>
             <p id="video-added" class="muted small" hidden></p>
             <p id="video-problem" class="muted small" hidden>This browser cannot play this video. The original is still saved and can still be translated.</p>
@@ -190,49 +217,10 @@
               <button type="button" class="btn btn-ghost speed" data-speed="2" aria-pressed="false">2×</button>
             </div>
 
-            <h2>2. Sign-Speak's translation</h2>
-            <div id="translate-box">
-              <label for="model">Model</label>
-              <select id="model" aria-describedby="model-about"></select>
-              <p id="model-about" class="small" role="status"></p>
-              <p id="notice" class="notice"><strong id="notice-what"></strong> <span id="notice-terms"></span>
-                (<a href="https://develop.sign-speak.com/tos" target="_blank" rel="noopener noreferrer">Terms</a>, <a href="https://develop.sign-speak.com/eula" target="_blank" rel="noopener noreferrer">EULA</a>, <a href="https://www.sign-speak.com/legal/privacy" target="_blank" rel="noopener noreferrer">Privacy</a>)</p>
-              <button type="button" id="btn-translate" aria-describedby="notice" class="btn btn-primary" disabled>Translate to English</button>
-            </div>
-            <div id="progress" class="progress" hidden>
-              <div class="progress-head">
-                <span id="spinner" class="spinner" aria-hidden="true"></span>
-                <strong id="progress-text" role="status"></strong>
-                <span id="elapsed" class="elapsed" aria-hidden="true"></span>
-              </div>
-              <ol id="steps" class="steps">
-                <li data-step="uploading">Upload</li><li data-step="checking">Check video</li><li data-step="translating">Translate</li>
-              </ol>
-              <p id="progress-note" class="small"></p>
-            </div>
-            <p id="machine-note" class="muted small" hidden>Sign-Speak's translation never changes here. Edit the English in My journal entry.</p>
-            <div id="machine"></div>
           </div>
 
-          <div class="card">
-            <h2><span id="step-3">3. </span>My journal entry</h2>
-            <div class="date-line">
-              <span id="entry-date"></span>
-              <button type="button" id="btn-date" class="btn btn-ghost">Change date</button>
-              <span id="entry-created" class="small muted" hidden></span>
-            </div>
-            <div id="date-box" class="result" role="group" aria-label="Change date" hidden>
-              <label for="date-input">Date and time of this entry</label>
-              <input type="datetime-local" id="date-input" min="1900-01-01T00:00" max="2100-12-31T23:59">
-              <p id="date-error" class="small" role="alert" hidden></p>
-              <div class="row">
-                <button type="button" id="btn-date-save" class="btn btn-primary">Save date</button>
-                <button type="button" id="btn-date-original" class="btn btn-secondary">Use the creation date</button>
-                <button type="button" id="btn-date-cancel" class="btn btn-ghost">Cancel</button>
-              </div>
-            </div>
-            <label for="title">Title</label>
-            <input type="text" id="title" maxlength="200" placeholder="Untitled entry">
+          <div id="text-card" class="card">
+            <h2>My journal entry</h2>
             <label for="text">Write or edit your journal entry here</label>
             <p id="draft-note" class="banner amber small" role="status" hidden></p>
             <textarea id="text" rows="12" placeholder="Write your journal entry, or translate your video and the English appears here."></textarea>
@@ -267,20 +255,31 @@
               <p id="changes-text"></p>
               <p id="changes-key" class="small muted"><del>Struck through</del>: removed. <ins>Underlined</ins>: added.</p>
             </section>
-            <p class="small">This entry's file: <code id="path"></code></p>
-            <div class="row"><button type="button" id="btn-export-entry" class="btn btn-ghost">Export or print</button> <button type="button" id="btn-delete" class="btn btn-ghost">Delete entry</button></div>
-            <section id="delete-box" class="banner rose" aria-labelledby="delete-title" hidden>
-              <h3 id="delete-title"></h3>
-              <p id="delete-what"></p>
-              <p id="delete-remote"></p>
-              <p id="delete-error" role="alert" hidden></p>
-              <div class="row">
-                <button type="button" id="btn-delete-both" class="btn btn-danger">Delete here and at Sign-Speak</button>
-                <button type="button" id="btn-delete-here" class="btn btn-danger">Delete entry</button>
-                <button type="button" id="btn-delete-cancel" class="btn btn-secondary">Cancel</button>
+          </div>
+
+          <div id="translation-card" class="card">
+            <h2>Sign-Speak's translation</h2>
+            <div id="translate-box">
+              <label for="model">Model</label>
+              <select id="model" aria-describedby="model-about"></select>
+              <p id="model-about" class="small" role="status"></p>
+              <p id="notice" class="notice"><strong id="notice-what"></strong> <span id="notice-terms"></span>
+                (<a href="https://develop.sign-speak.com/tos" target="_blank" rel="noopener noreferrer">Terms</a>, <a href="https://develop.sign-speak.com/eula" target="_blank" rel="noopener noreferrer">EULA</a>, <a href="https://www.sign-speak.com/legal/privacy" target="_blank" rel="noopener noreferrer">Privacy</a>)</p>
+              <button type="button" id="btn-translate" aria-describedby="notice" class="btn btn-primary" disabled>Translate to English</button>
+            </div>
+            <div id="progress" class="progress" hidden>
+              <div class="progress-head">
+                <span id="spinner" class="spinner" aria-hidden="true"></span>
+                <strong id="progress-text" role="status"></strong>
+                <span id="elapsed" class="elapsed" aria-hidden="true"></span>
               </div>
-            </section>
-            <details><summary>Show the Markdown file</summary><pre id="markdown" tabindex="0"></pre></details>
+              <ol id="steps" class="steps">
+                <li data-step="uploading">Upload</li><li data-step="checking">Check video</li><li data-step="translating">Translate</li>
+              </ol>
+              <p id="progress-note" class="small"></p>
+            </div>
+            <p id="machine-note" class="muted small" hidden>Sign-Speak's translation never changes here. Edit the English in My journal entry.</p>
+            <div id="machine"></div>
           </div>
 
           <section id="add-video" class="card" aria-labelledby="add-title" hidden>
@@ -293,6 +292,21 @@
             </div>
           </section>
         </div>
+        <footer class="entry-foot">
+          <div class="row"><button type="button" id="btn-export-entry" class="btn btn-ghost">Export or print</button> <button type="button" id="btn-delete" class="btn btn-ghost">Delete entry</button></div>
+          <section id="delete-box" class="banner rose" aria-labelledby="delete-title" hidden>
+            <h3 id="delete-title"></h3>
+            <p id="delete-what"></p>
+            <p id="delete-remote"></p>
+            <p id="delete-error" role="alert" hidden></p>
+            <div class="row">
+              <button type="button" id="btn-delete-both" class="btn btn-danger">Delete here and at Sign-Speak</button>
+              <button type="button" id="btn-delete-here" class="btn btn-danger">Delete entry</button>
+              <button type="button" id="btn-delete-cancel" class="btn btn-secondary">Cancel</button>
+            </div>
+          </section>
+          <details><summary>Show the Markdown file</summary><p class="small">This entry's file: <code id="path"></code></p><pre id="markdown" tabindex="0"></pre></details>
+        </footer>
       </section>
     </main>
   </div>

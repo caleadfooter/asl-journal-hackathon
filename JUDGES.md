@@ -63,7 +63,7 @@ Steps:
    ```
 
 5. Open http://127.0.0.1:8765
-6. Press **Record with webcam** and allow the camera. Press **Start recording**, sign, then press **Stop recording**. Or press **Upload a video** and choose a file.
+6. Press **New entry**, then **Record with webcam**, and allow the camera. Press **Start recording**, sign, then press **Stop recording**. Or press **Upload a video** and choose a file.
 7. Watch it, then press **Use this video**. **Record again** starts over.
 8. Read the notice beside the button, then press **Translate to English**. Pressing it is your agreement to send the video.
 9. Correct the English under **Write or edit your journal entry here**, and add a title. Your changes save by themselves; the time appears beside **Save entry**. Press **Save entry** to save at once, or to keep the draft unedited. Sign-Speak's translation cannot be edited; its **Edit this translation** button takes you to **My journal entry**.
@@ -83,12 +83,12 @@ Our clips were short (32 and 40 seconds), so we did not test the long-video clai
 
 - **Write an entry**, on the New entry screen, starts an entry with no video. Nothing is sent to Sign-Speak. **Add a video**, in that entry, adds one later and keeps your text.
 - **Change date**, at the top of an entry, moves it to another day.
-- **Search**, above the list of entries, finds words in titles, journal text and translations, and dates such as "Dec 30".
+- **Search**, above your entries, finds words in titles, journal text and translations, and dates such as "Dec 30".
 - **Calendar** shows your entries by month. Choose a day to see its entries.
 - **Tags**: add them inside an entry, then choose one under **Tags** to see only those entries.
 - **Export or print** gives you the text only, or complete data with the videos. It can also print the text.
 - **Settings** has an optional password lock, off by default. It locks the app only: the files on the computer are not encrypted.
-- **Deleted entries**, under the list, shows what you deleted. **Restore** brings an entry back. **Empty trash** removes them for good, after asking. Automatic removal after 7, 30 or 90 days is off until you choose it.
+- **Deleted entries**, in the menu, shows what you deleted. **Restore** brings an entry back. **Empty trash** removes them for good, after asking. Automatic removal after 7, 30 or 90 days is off until you choose it.
 
 To delete an entry, open it and press **Delete entry** under your journal text. The app asks first and moves the entry to `data/trash/`. **Undo** brings it back.
 

@@ -90,6 +90,65 @@ function matches(e, terms) {
   return terms.every((t) => all.includes(t));
 }
 
+// One entry in the list: its date, title, first words, tags and a picture from its video.
+function entryCard(e) {
+  const draft = drafts.get(e.id), shown = draft || e, d = new Date(e.date);
+  const status = problems.has(e.id) ? "Not saved, open to see why" : draft ? "Unsaved changes" : e.saved ? ""
+    : !e.video ? "Nothing written yet" : e.translated ? "Translated, not saved" : "Video only";
+  const words = (shown.text || "").trim().replace(/\s+/g, " ");
+  const button = el("button", { type: "button", onclick: () => openEntry(e.id) },
+    el("span", { className: "tile" }, el("span", { textContent: d.toLocaleDateString([], { weekday: "short" }) }), " ", el("strong", { textContent: d.getDate() })),
+    el("span", { className: "about" },
+      el("strong", { className: "card-title", textContent: shown.title || "Untitled entry" }),
+      el("span", { className: "small muted", textContent: [d.toLocaleTimeString([], { timeStyle: "short" }), e.video ? "Signed" : "Written", status].filter(Boolean).join(" · ") }),
+      words ? el("span", { className: "excerpt", textContent: words.slice(0, 240) }) : "",
+      e.tags.length ? el("span", { className: "small card-tags", textContent: e.tags.map((t) => "#" + t).join("  ") }) : ""));
+  button.dataset.id = e.id;
+  if (e.video) button.append(thumb(e.id));
+  return el("li", {}, button);
+}
+
+/* Pictures for the list. One video at a time is opened, one frame is kept, and the file is let go:
+   Windows cannot move a file that is still being read, so an open one would stop Delete. */
+const thumbs = new Map(); // entry id -> { box, state: "" | "busy" | "done" }
+let loading = null;
+function thumb(id) {
+  if (!thumbs.has(id)) {
+    const box = el("span", { className: "thumb" });
+    box.setAttribute("aria-hidden", "true");
+    thumbs.set(id, { box, state: "" });
+  }
+  return thumbs.get(id).box;
+}
+function drawThumbs() {
+  if (loading || $("home-view").hidden) return;
+  const next = [...thumbs].find(([, t]) => !t.state && t.box.isConnected);
+  if (!next) return;
+  const [id, t] = next, video = el("video", { muted: true, preload: "auto" });
+  const stop = (state) => {
+    if (loading !== stop) return;
+    clearTimeout(timer);
+    loading = null;
+    t.state = state;
+    video.onloadeddata = video.onseeked = video.onerror = null;
+    video.removeAttribute("src");
+    video.load();
+    if (state) drawThumbs();
+  };
+  const timer = setTimeout(() => stop("done"), 8000); // no picture: the plain box stays
+  loading = stop;
+  t.state = "busy";
+  video.onloadeddata = () => { video.currentTime = Number.isFinite(video.duration) ? Math.min(1, video.duration / 3) : 0.5; };
+  video.onseeked = () => {
+    const canvas = el("canvas", { width: 320, height: Math.round(320 * video.videoHeight / video.videoWidth) || 180 });
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    t.box.replaceChildren(canvas);
+    stop("done");
+  };
+  video.onerror = () => stop("done");
+  video.src = "/video/" + id;
+}
+
 function renderList() {
   const typed = $("search").value.trim(), found = shownEntries();
   $("btn-clear-tag").hidden = !tagFilter;
@@ -100,16 +159,15 @@ function renderList() {
   $("search-box").hidden = !entries.length;
   $("btn-clear-search").hidden = !typed;
   setText("search-status", !typed && !tagFilter ? "" : found.length ? `${found.length} of ${entries.length} entries match` : typed ? `No matches for “${typed}”.` : "No entries have this tag.");
-  $("entries").replaceChildren(...found.map((e) => {
-    const draft = drafts.get(e.id);
-    const status = problems.has(e.id) ? "Not saved, open to see why" : draft ? "Unsaved changes" : !e.video ? (e.saved ? "Written, saved" : "Written, empty")
-      : e.saved ? "Saved" : e.translated ? "Translated, not saved" : "Video only";
-    const button = el("button", { type: "button", onclick: () => openEntry(e.id) },
-      e.title || "Untitled entry", el("span", { textContent: `${when(e.date)} · ${status}` }));
-    button.dataset.id = e.id;
-    if (current && current.id === e.id) button.setAttribute("aria-current", "true");
-    return el("li", {}, button);
-  }));
+  $("nav-alert").hidden = !problems.size;
+  const months = [];
+  for (const e of found) {
+    const name = new Date(e.date).toLocaleDateString([], { month: "long", year: "numeric" });
+    if (!months.length || months[months.length - 1].name !== name) months.push({ name, cards: [] });
+    months[months.length - 1].cards.push(entryCard(e));
+  }
+  $("entries").replaceChildren(...months.map((m) => el("section", {}, el("h2", { textContent: m.name }), el("ul", { className: "cards" }, ...m.cards))));
+  drawThumbs();
   if (!$("calendar-view").hidden) renderCalendar();
   if (!$("tags-view").hidden) renderAllTags();
   if (focused) { const same = $("entries").querySelector(`[data-id="${focused.dataset.id}"]`); if (same) same.focus(); }
@@ -238,8 +296,15 @@ function okToLeave() {
   return true;
 }
 function view(name) {
+  const changed = $(name).hidden;
   if (name === "new-view") $("new-view").insertBefore($("recorder"), $("write-row"));
-  for (const id of ["new-view", "entry-view", "trash-view", "export-view", "calendar-view", "tags-view", "settings-view"]) $(id).hidden = id !== name;
+  for (const id of ["home-view", "new-view", "entry-view", "trash-view", "export-view", "calendar-view", "tags-view", "settings-view"]) $(id).hidden = id !== name;
+  if (name !== "home-view" && loading) loading("");
+  const pages = { "btn-home": ["home-view", "entry-view"], "btn-calendar": ["calendar-view"], "btn-tags": ["tags-view"], "btn-trash": ["trash-view"], "btn-export-all": ["export-view"], "btn-settings": ["settings-view"] };
+  for (const [button, names] of Object.entries(pages)) {
+    if (names.includes(name)) $(button).setAttribute("aria-current", name === "entry-view" ? "true" : "page"); else $(button).removeAttribute("aria-current");
+  }
+  if (changed) window.scrollTo(0, 0);
 }
 function newEntry() {
   if (!okToLeave()) return;
@@ -248,7 +313,7 @@ function newEntry() {
   resetStage();
   say("");
   view("new-view");
-  $("main").focus();
+  $("main").focus({ preventScroll: true });
   refreshList().catch((e) => say(e.message, "rose"));
 }
 
@@ -309,7 +374,7 @@ function show(entry) {
   view("entry-view");
   if (changed) {
     layOutVideo();
-    $("main").focus();
+    $("main").focus({ preventScroll: true });
   }
   render(changed || moved);
   refreshList().catch(() => {});
@@ -321,9 +386,8 @@ function layOutVideo() {
   const e = current;
   shownVideo = e.video || "";
   $("video-problem").hidden = true;
-  $("video-card").hidden = !e.video;
+  $("video-card").hidden = $("translation-card").hidden = !e.video;
   $("add-video").hidden = Boolean(e.video);
-  $("step-3").hidden = !e.video;
   $("video-added").hidden = !e.video_added;
   if (e.video_added) $("video-added").textContent = `Added ${when(e.video_added)}`;
   $("text").placeholder = e.video ? "Write your journal entry, or translate your video and the English appears here." : "Write your journal entry.";
@@ -870,7 +934,7 @@ async function deleteEntry(atSignSpeak) {
     $("video").removeAttribute("src"); // Windows cannot move a file that is playing
     $("video").load();
     const result = await post(`/api/entries/${e.id}/delete`, { at_sign_speak: atSignSpeak });
-    if (current && current.id === e.id) newEntry();
+    if (current && current.id === e.id) openPage("home-view");
     say(`${titleOf(e)} was deleted from your entries. ` + (atSignSpeak ? "Sign-Speak confirmed its copy is deleted; they say the stored file is purged within 14 days. "
       : result.still_at_sign_speak ? "Sign-Speak still has its copy of the video. To delete that too, bring the entry back, then choose Delete here and at Sign-Speak. " : "")
       + `You can bring it back from Deleted entries. The entry is in ${dataFolder()}/trash/${e.id}. To remove it for good, use Empty trash there. `, "green");
@@ -917,7 +981,7 @@ async function openTrash() {
   say("");
   $("trash-folder").textContent = `${dataFolder()}/trash`;
   view("trash-view");
-  $("main").focus();
+  $("main").focus({ preventScroll: true });
   trashBox("");
   $("trash-result").hidden = true;
   try { showTrash(await post("/api/trash/sweep", {})); refreshList(); } catch (error) { say(error.message, "rose"); }
@@ -1053,7 +1117,7 @@ function openPage(name) {
   resetStage();
   say("");
   view(name);
-  $("main").focus();
+  $("main").focus({ preventScroll: true });
   renderList();
   refreshList().catch((e) => say(e.message, "rose"));
   return true;
@@ -1085,7 +1149,7 @@ async function unlock() {
     $("lock-screen").hidden = true;
     $("app").hidden = $("btn-new").hidden = false;
     await start();
-    $("main").focus();
+    $("main").focus({ preventScroll: true });
   } catch (error) { $("unlock-error").textContent = "✕ " + error.message; $("unlock-error").hidden = false; }
   $("unlock-password").value = "";
   $("btn-unlock").disabled = false;
@@ -1164,6 +1228,7 @@ function renderAllTags() {
     ariaLabel: `${t.name}, ${count(t.count)}` }, t.name, el("span", { textContent: t.count })))));
 }
 function showTag(name) {
+  if (!openPage("home-view")) return;
   tagFilter = name;
   $("search").value = "";
   renderList();
@@ -1196,7 +1261,7 @@ function renderCalendar() {
   for (const e of shownEntries()) { const key = dayKey(e.date); byDay.set(key, [...(byDay.get(key) || []), e]); }
   const filters = [tagFilter && `the tag “${tagFilter}”`, $("search").value.trim() && `“${$("search").value.trim()}”`].filter(Boolean);
   $("calendar-filter").hidden = !filters.length;
-  $("calendar-filter").textContent = `Only entries that match ${filters.join(" and ")}.`;
+  $("calendar-filter-text").textContent = `Only entries that match ${filters.join(" and ")}.`;
   setText("month-name", month.toLocaleDateString([], { month: "long", year: "numeric" }));
   const start = firstWeekday(), at = new Date(month);
   at.setDate(1 - ((month.getDay() - start + 7) % 7));
@@ -1249,7 +1314,7 @@ function openExport(entry) {
   $("btn-export-back").hidden = !exporting;
   renderExport();
   view("export-view");
-  $("main").focus();
+  $("main").focus({ preventScroll: true });
   renderList();
 }
 function renderExport() { $("export-note").hidden = radio("kind") !== "complete"; }
@@ -1304,7 +1369,9 @@ function setSpeed(value) {
 }
 
 /* ---------- Wiring ---------- */
-$("btn-new").onclick = newEntry;
+$("btn-new").onclick = $("btn-first").onclick = newEntry;
+$("btn-home").onclick = () => openPage("home-view");
+$("btn-calendar-all").onclick = () => { $("search").value = tagFilter = ""; renderList(); $("btn-today").focus(); };
 $("btn-camera").onclick = startCamera;
 $("btn-record").onclick = startRecording;
 $("btn-stop").onclick = () => { if (recording()) recorder.stop(); };
