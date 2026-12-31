@@ -14,7 +14,7 @@ Journaling apps expect typing or speech. For Deaf people whose first or stronges
 All of it was built during the Submission Period: the Sign-Speak API client, the local server, webcam recording and video upload, the translation and editing screen, the Markdown entry format, the replay demo and the tests. The visual style borrows from my own earlier design mockup, but no program code from that mockup is used. AI coding tools helped write the code.
 
 **Working prototype:**
-[Public link to demo/] replays one real, dated IRIS 5 result, with no key needed. To run the live version with your own Sign-Speak key, follow the README: [link to the code or a zip]. It needs only Python and a browser.
+https://caleadfooter.github.io/asl-journal-hackathon/ replays one real, dated IRIS 5 result, with no key needed. To run the live version with your own Sign-Speak key, follow the README: https://github.com/caleadfooter/asl-journal-hackathon. It needs only Python and a browser.
 
 **Demo video:** [YouTube or Vimeo link, public or unlisted, 3 minutes or less]
 
@@ -22,6 +22,6 @@ All of it was built during the Submission Period: the Sign-Speak API client, the
 IRIS 5 turns the signed entry into the first English draft. The local server uploads the video with POST /v1/files, polls GET /v1/files/{id} until it is ready, starts POST /v1/sign/translations with an iris.5 model and an Idempotency-Key, then polls GET /v1/sign/translations/{id}. It saves the exact reply. The timed segments become clickable lines that move the video to that moment. One upload is reused, so you can compare glimpse, glance, view and gaze on the same entry. IDs are saved as they arrive, so after an interruption you can press Translate again with the same model to check the same job. GET /v1/models checks the key, and DELETE /v1/files/{id} removes the uploaded copy. The key stays in the local server and never reaches the browser.
 
 **Technical verification** (1000 max)
-[Choose one: a repository link, a shared private repository, or this explanation.] The build can be checked against API usage: on December 30, 2026, between about 10:54 and 10:57 PM Pacific, one 39.9-second clip was uploaded once and translated once each with iris.5.glimpse, glance, view and gaze (39.933 billed seconds each). The hosted demo replays the iris.5.gaze result from that run.
+Code: https://github.com/caleadfooter/asl-journal-hackathon. The build can be checked against API usage: on December 30, 2026, between about 10:54 and 10:57 PM Pacific, one 39.9-second clip was uploaded once and translated once each with iris.5.glimpse, glance, view and gaze (39.933 billed seconds each). The hosted demo replays the iris.5.gaze result from that run.
 
-**Code repository link:** [optional]
+**Code repository link:** https://github.com/caleadfooter/asl-journal-hackathon
