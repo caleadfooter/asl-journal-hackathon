@@ -596,7 +596,7 @@ class Handler(BaseHTTPRequestHandler):
             self.body()
             self.reply(journal.view(journal.create_written()), 201)
             return
-        match = re.fullmatch(r"/api/entries/([^/]+)/(save|translate|delete-upload|delete|restore)", path)
+        match = re.fullmatch(r"/api/entries/([^/]+)/(save|translate|delete|restore)", path)
         if not match:
             raise Problem(404, "Not found.")
         entry_id, action = match.groups()
@@ -620,10 +620,8 @@ class Handler(BaseHTTPRequestHandler):
         elif action == "delete":
             self.reply(journal.delete(entry_id, body.get("at_sign_speak") is True))
             return
-        elif action == "restore":
-            journal.restore(entry_id)
         else:
-            journal.delete_upload(entry_id)
+            journal.restore(entry_id)
         self.reply(journal.view(entry_id))
 
 

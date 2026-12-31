@@ -324,7 +324,6 @@ function render(refill) {
   renderTranslateButton();
 
   renderProgress(running, unfinished);
-  $("btn-delete-upload").hidden = !e.uploaded || running;
 
   $("machine").replaceChildren(...e.machine.map((m) => {
     const box = el("div", { className: "result" + (m.stand_in ? " fake" : "") });
@@ -700,15 +699,6 @@ async function poll(id) {
   refreshList().catch(() => {});
 }
 
-async function deleteUpload() {
-  const id = current.id;
-  $("btn-delete-upload").disabled = true;
-  try {
-    const entry = await take(id, () => post(`/api/entries/${id}/delete-upload`, {}));
-    if (current && current.id === id) { update(entry); say("Deleted at Sign-Speak. They say stored bytes are purged within 14 days. Your local video is unchanged."); }
-  } catch (error) { say(error.message, "rose"); } finally { $("btn-delete-upload").disabled = false; }
-}
-
 /* ---------- Delete an entry: moved to the trash folder, so it can be undone ---------- */
 const titleOf = (e) => `“${e.title || "Untitled entry"}”`;
 const dataFolder = () => (config.stand_in ? "data/stand-in" : "data");
@@ -746,7 +736,7 @@ async function deleteEntry(atSignSpeak) {
     const result = await post(`/api/entries/${e.id}/delete`, { at_sign_speak: atSignSpeak });
     if (current && current.id === e.id) newEntry();
     say(`${titleOf(e)} was deleted from your entries. ` + (atSignSpeak ? "Sign-Speak confirmed its copy is deleted; they say the stored file is purged within 14 days. "
-      : result.still_at_sign_speak ? "Sign-Speak still has its copy of the video. " : "")
+      : result.still_at_sign_speak ? "Sign-Speak still has its copy of the video. To delete that too, bring the entry back, then choose Delete here and at Sign-Speak. " : "")
       + `You can bring it back from Deleted entries. The entry is in ${dataFolder()}/trash/${e.id}. To remove it for good, delete that folder. `, "green");
     $("message").append(el("button", { type: "button", className: "btn btn-secondary", textContent: "Undo", onclick: () => undoDelete(e.id) }));
     refreshList().catch(() => {});
@@ -845,7 +835,6 @@ $("video").ontimeupdate = () => document.querySelectorAll(".segments button").fo
 document.querySelectorAll(".speed").forEach((b) => { b.onclick = () => setSpeed(Number(b.dataset.speed)); });
 $("model").onchange = renderTranslateButton;
 $("btn-translate").onclick = translate;
-$("btn-delete-upload").onclick = deleteUpload;
 $("btn-delete").onclick = askDelete;
 $("btn-trash").onclick = openTrash;
 $("btn-write").onclick = writeEntry;

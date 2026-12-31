@@ -556,7 +556,7 @@ class ServerTests(Base):
         self.assertNotRegex(entry["markdown"], "original|translation|machine")
         self.assertNotEqual(self.ask("POST", "/api/written-entries", {})[1]["id"], entry_id)
         self.assertEqual(self.translate(entry_id).status, 400)
-        self.assertEqual(self.ask("POST", url + "/delete-upload", {})[0].status, 400)
+        self.assertEqual(self.ask("POST", url + "/delete", {"at_sign_speak": True})[0].status, 400)
         self.assertEqual(self.ask("GET", f"/video/{entry_id}")[0].status, 404)
         self.assertNotIn("consent", json.loads((folder / "meta.json").read_text()))
         self.assertEqual(self.ask("POST", url + "/delete", {})[1]["still_at_sign_speak"], False)
@@ -669,12 +669,18 @@ class ServerTests(Base):
             self.assertLess(page.index(f'id="{button}"'), page.index(f'id="{result}"'))
             self.assertLess(page.index(f'id="{result}"') - page.index(f'id="{button}"'), 300)
 
-    def test_delete_upload(self):
+    def test_restored_entry_can_still_delete_the_copy_at_sign_speak(self):
         entry_id = self.new()
         self.translate(entry_id)
         self.assertTrue(self.finish(entry_id)["uploaded"])
-        entry = self.ask("POST", f"/api/entries/{entry_id}/delete-upload", {})[1]
-        self.assertEqual((entry["uploaded"], self.api.uploads), (False, {}))
+        url = f"/api/entries/{entry_id}"
+        self.assertTrue(self.ask("POST", url + "/delete", {})[1]["still_at_sign_speak"])
+        self.app.journal = self.journal = server.Journal(self.dir / "data", self.client)  # also after a restart
+        self.assertTrue(self.ask("POST", url + "/restore", {})[1]["uploaded"])
+        self.assertEqual(len(self.api.uploads), 1)
+        self.assertFalse(self.ask("POST", url + "/delete", {"at_sign_speak": True})[1]["still_at_sign_speak"])
+        self.assertEqual(self.api.uploads, {})
+        self.assertFalse(self.ask("POST", url + "/restore", {})[1]["uploaded"])
 
     def test_stand_in_is_labelled_and_offline(self):
         journal = server.Journal(self.dir / "si", lambda: server.StandInClient(0), stand_in=True)
