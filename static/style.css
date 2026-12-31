@@ -149,3 +149,4 @@ ins { color: #6ee7b7; text-decoration: underline 2px; text-underline-offset: 3px
 
 #video-added { margin-bottom: 0; }
 #add-video { scroll-margin: 12px; }
+.add-result { display: inline-block; margin-left: 8px; }

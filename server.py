@@ -30,7 +30,7 @@ STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
           "/style.css": ("style.css", "text/css")}
 ENTRY_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}")
 REV = re.compile(r"[\w-]{8,64}")
-BUILD = 8  # raise together with BUILD in static/app.js when the two must match
+BUILD = 9  # raise together with BUILD in static/app.js when the two must match
 TRASH_DAYS = (0, 7, 30, 90)  # 0: never removed by itself
 MAX_VIDEO = 500 * 1024 * 1024
 MAX_JSON = 1024 * 1024
@@ -344,7 +344,8 @@ class Journal:
             same = title == meta["title"] and text == stored
             if not same and self.rev(meta, folder) not in parents:
                 raise Problem(412, "This entry was changed somewhere else after this page opened it.")
-            if same and path.exists() and started_from.get("base") == meta.get("base", "none recorded"):
+            if same and path.exists() and started_from.get("base") == meta.get("base", "none recorded") \
+                    and started_from.get("added", meta.get("added", [])) == meta.get("added", []):
                 self.write_markdown(folder)  # an earlier save may have stopped before this
                 return self.view(entry_id)
             if "base" in started_from:
@@ -352,6 +353,13 @@ class Journal:
                 if base is not None and base not in [m["requested"] for m in self.machine(folder)]:
                     raise Problem(400, "The draft this text started from was not found. Reload the page.")
                 meta["base"] = base
+            if "added" in started_from:  # translations the person added to the end of their own words
+                added = started_from["added"]
+                known = [m["requested"] for m in self.machine(folder)]
+                if not isinstance(added, list) or not all(a in known for a in added):
+                    raise Problem(400, "The translation added to this text was not found. Reload the page.")
+                if added or "added" in meta:
+                    meta["added"] = added
             meta["title"] = title
             meta["edited"] = datetime.now().astimezone().isoformat(timespec="seconds")
             if text or path.exists():  # a title alone does not make it a written entry
@@ -362,6 +370,18 @@ class Journal:
             write_json(folder / "meta.json", meta)
             self.write_markdown(folder)
             return self.view(entry_id)
+
+    @staticmethod
+    def added_note(meta, machine, words):
+        """Says which parts did not start as the person's own words."""
+        lines, body = [], " ".join(words.split())
+        for m in machine:
+            if m["requested"] in meta.get("added", []) and m["text"].strip():
+                name = "The stand-in translation" if m["stand_in"] else "Sign-Speak's translation"
+                whole = " ".join(m["text"].split()) in body
+                lines += [f"_{name} by `{m['model']}` ({m['completed']}) was added to this text"
+                          + (" and is not edited. It may be wrong._" if whole else ", then changed._"), ""]
+        return lines
 
     @staticmethod
     def write_changes(folder, changes):
@@ -414,6 +434,7 @@ class Journal:
             lines += [f"## Journal entry ({'stand-in' if meta['stand_in'] else 'Sign-Speak'} draft, not edited)\n\nSaved exactly as `{draft['model']}` wrote it. "
                       "It may be wrong." if draft else "## My journal entry", "",
                       words, "", "[Journal entry text](transcript.txt)", ""]
+            lines += self.added_note(meta, machine, words)
             lines += self.write_changes(folder, changes)
         else:
             lines += ["## My journal entry", "", "_Not written yet._", ""]
@@ -873,7 +894,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body.get("parents"), list) or not REV.fullmatch(str(body.get("rev"))):
                 raise Problem(409, "This page is out of date. Nothing was saved. Copy your text, then reload the page.")
             self.reply(journal.save(entry_id, body["title"], body["text"], body["parents"], body["rev"],
-                                    **{k: body[k] for k in ("base",) if k in body}))
+                                    **{k: body[k] for k in ("base", "added") if k in body}))
             return
         elif action == "translate":
             # A tab left open from the other mode must never start a translation.

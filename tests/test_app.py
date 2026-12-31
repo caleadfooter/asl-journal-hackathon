@@ -599,6 +599,22 @@ class ServerTests(Base):
         self.assertEqual(self.ask("POST", url + "/video", MP4)[0].status, 404)
         self.assertEqual(self.ask("POST", url + "/restore", {})[1]["video"], "original.mp4")
 
+    def test_a_translation_added_to_own_words_is_said_so(self):
+        entry_id = self.written()["id"]
+        url = f"/api/entries/{entry_id}"
+        self.ask("POST", url + "/video", MP4)
+        self.translate(entry_id)
+        self.finish(entry_id)
+        save = lambda text, added: self.ask("POST", url + "/save", {"title": "Rain", "text": text, "base": None, "added": added})  # noqa: E731
+        entry = save("I wrote this.\n\nvideo A", ["iris.5.glance"])[1]
+        self.assertEqual((entry["added"], entry["changes"]), (["iris.5.glance"], None))
+        self.assertIn("## My journal entry\n\nI wrote this.", entry["markdown"])
+        self.assertRegex(entry["markdown"], r"Sign-Speak's translation by `iris.5.glance-2026` \(.*\) was added to this text and is not edited")
+        self.assertIn("was added to this text, then changed", save("I wrote this.\n\nvideo and more", ["iris.5.glance"])[1]["markdown"])
+        self.assertNotIn("was added", save("I wrote this.", [])[1]["markdown"])
+        for bad in (["iris.5.gaze"], "iris.5.glance", None):
+            self.assertEqual(save("x", bad)[0].status, 400)
+
     def test_words_written_by_hand_are_not_called_a_draft(self):
         entry_id = self.written("video A")["id"]  # the very words the translation will have
         self.ask("POST", f"/api/entries/{entry_id}/video", MP4)

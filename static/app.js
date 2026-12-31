@@ -1,6 +1,6 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const BUILD = 8; // must match server.py
+const BUILD = 9; // must match server.py
 const drafts = new Map(); // entry id -> words not saved yet: { title, text, base, parents }
 const polling = new Set();
 const arrived = new Set(); // entries whose translation finished while this page was open
@@ -14,6 +14,7 @@ const MODEL_ABOUT = {
 };
 let boxRev = ""; // the saved version the title and text boxes were filled from
 let base = null; // the model whose draft the text box started from
+let added = []; // results put at the end of words that were already there
 let asking = ""; // the result whose "replace my journal entry?" question is open
 let config = { models: [], max_video: 0 };
 let current = null; // the entry on screen; replies for any other entry never touch the screen
@@ -351,6 +352,7 @@ function render(refill) {
     $("title").value = draft ? draft.title : e.title;
     $("text").value = draft ? draft.text : e.transcript || "";
     base = draft ? draft.base : e.base || null;
+    added = [...((draft || e).added || [])];
     boxRev = e.rev;
     asking = "";
     if (!draft) e.machine.forEach((m) => offered.delete(e.id + m.requested)); // nobody has cleared it here
@@ -420,9 +422,10 @@ function fillFromMachine() {
 
 // The machine copy is read-only; this puts it in the text box, asking first if other words are there.
 function editButtons(m) {
-  const put = (text, from) => {
+  const put = (text, from, also) => {
     $("text").value = text;
     base = from;
+    added = also;
     asking = "";
     edited();
     render(false);
@@ -431,18 +434,48 @@ function editButtons(m) {
   const button = (label, onclick, kind = "btn-secondary") => el("button", { type: "button", className: "btn " + kind, textContent: label, onclick });
   if (asking === m.requested) {
     const row = el("div", { className: "row" },
-      button("Replace my journal entry", () => put(m.text, m.requested), "btn-danger"),
-      button("Add to my journal entry", () => put($("text").value.trimEnd() + "\n\n" + m.text, base)),
+      button("Replace my journal entry", () => put(m.text, m.requested, []), "btn-danger"),
+      button("Add to my journal entry", () => addResult(m)),
       button("Cancel", () => { asking = ""; render(false); focusText(); }, "btn-ghost"));
     return [el("p", { className: "small", textContent: "My journal entry already has other words. What should happen to them?" }), row];
   }
   return [button("Edit this translation", () => {
-    if (!$("text").value.trim()) return put(m.text, m.requested);
+    if (!$("text").value.trim()) return put(m.text, m.requested, []);
     if (base === m.requested || words(m.text) === words($("text").value)) { base = m.requested; return focusText(); }
     asking = m.requested;
     render(false);
     document.querySelector("#machine .btn-danger").focus();
-  })];
+  }), addButton(m)];
+}
+
+// Optional: puts a translation after words written by hand. Never replaces them.
+function addResult(m) {
+  $("text").value = $("text").value.trimEnd() + "\n\n" + m.text;
+  added = [...added.filter((a) => a !== m.requested), m.requested];
+  asking = "";
+  edited();
+  render(false);
+  focusText();
+}
+const isIn = (m) => ` ${words($("text").value)} `.includes(` ${words(m.text)} `);
+function addButton(m) {
+  const box = el("span", { className: "add-result" });
+  box.dataset.result = m.requested;
+  box.append(el("button", { type: "button", className: "btn btn-primary", textContent: "Add to my journal entry", onclick: () => addResult(m) }),
+    el("span", { className: "small muted", textContent: "✓ In my journal entry" }));
+  return box;
+}
+// Offered when the text was written by hand. Doing nothing leaves that text alone.
+function renderAddButtons() {
+  document.querySelectorAll(".add-result").forEach((box) => {
+    const m = current.machine.find((r) => r.requested === box.dataset.result);
+    const own = Boolean(m && !base && $("text").value.trim());
+    box.hidden = !own;
+    if (!own) return;
+    const [button, note] = box.children;
+    button.hidden = isIn(m);
+    note.hidden = !button.hidden;
+  });
 }
 
 function focusText() {
@@ -469,7 +502,11 @@ const machineDraft = () => base && $("text").value.trim() && [...current.machine
 function renderDraftNote() {
   const draft = machineDraft();
   $("draft-note").hidden = !draft;
-  setText("draft-note", draft ? `${draft.stand_in ? "STAND-IN draft, not from Sign-Speak." : `This is Sign-Speak's draft (${draft.model}).`} It may be wrong. Check it against your video, then make it your journal entry.` : "");
+  renderAddButtons();
+  const parts = draft ? [] : current.machine.filter((m) => added.includes(m.requested) && isIn(m));
+  if (parts.length) $("draft-note").hidden = false;
+  if (parts.length) setText("draft-note", `Part of this text is ${parts[0].stand_in ? "a STAND-IN translation, not from Sign-Speak" : `Sign-Speak's translation (${parts.map((m) => m.model).join(", ")})`}, not edited. It may be wrong. Check it against your video.`);
+  else setText("draft-note", draft ? `${draft.stand_in ? "STAND-IN draft, not from Sign-Speak." : `This is Sign-Speak's draft (${draft.model}).`} It may be wrong. Check it against your video, then make it your journal entry.` : "");
   $("machine-note").hidden = !current.machine.length;
   renderChanges();
 }
@@ -496,7 +533,7 @@ function renderProgress(running, unfinished) {
   } else if (state === "done") {
     setText("progress-text", "✓ Translation finished");
     setText("progress-note", machineDraft() ? "The English is in My journal entry. Check it against your video."
-      : "Your journal entry was kept as it is. The new translation is below. To add it to your journal entry, press Edit this translation.");
+      : "Your journal entry was kept as it is. The new translation is below. " + (base ? "To add it to your journal entry, press Edit this translation." : "If you want it there too, press Add to my journal entry."));
   } else if (state === "failed") {
     setText("progress-text", "✕ The translation did not finish");
     setText("progress-note", `${job.error} Your video is safe. ` + (unfinished
@@ -587,9 +624,9 @@ function adoptStored(ids) {
     const found = Object.keys(localStorage).filter((k) => k.startsWith(STORE)).flatMap((key) => {
       try { return [{ key, id: key.split("/")[1], ...JSON.parse(localStorage.getItem(key)) }]; } catch { return []; }
     }).sort((a, b) => b.at - a.at);
-    for (const { key, id, title, text, base: from, parents } of found) {
+    for (const { key, id, title, text, base: from, added: more, parents } of found) {
       if (!ids.has(id) || drafts.has(id) || typeof title !== "string" || typeof text !== "string" || !Array.isArray(parents)) continue;
-      drafts.set(id, { title, text, base: from || null, parents });
+      drafts.set(id, { title, text, base: from || null, added: Array.isArray(more) ? more : [], parents });
       store(id);
       if (!unkept.has(id) && !key.endsWith(tab)) localStorage.removeItem(key);
     }
@@ -598,7 +635,7 @@ function adoptStored(ids) {
 
 function keepDraft() {
   const id = current.id, old = drafts.get(id);
-  drafts.set(id, { title: $("title").value, text: $("text").value, base, parents: old ? old.parents : [boxRev] });
+  drafts.set(id, { title: $("title").value, text: $("text").value, base, added, parents: old ? old.parents : [boxRev] });
   store(id);
   saveSoon(id, SAVE_AFTER);
 }
@@ -632,7 +669,7 @@ async function flush(id) {
 
 async function send(id) {
   const draft = drafts.get(id), rev = crypto.randomUUID();
-  const sent = { title: draft.title, text: draft.text, base: draft.base };
+  const sent = { title: draft.title, text: draft.text, base: draft.base, added: draft.added };
   const parents = [...draft.parents];
   draft.parents.push(rev); // if no answer comes, this save may still have worked
   store(id);
@@ -655,7 +692,7 @@ async function send(id) {
   if (entry) {
     savesDone++;
     problems.delete(id);
-    if (now.title === sent.title && now.text === sent.text && now.base === sent.base) drafts.delete(id);
+    if (now.title === sent.title && now.text === sent.text && now.base === sent.base && now.added === sent.added) drafts.delete(id);
     else { now.parents = [entry.rev]; saveSoon(id, SAVE_AFTER); } // typed meanwhile
     store(id);
     if (here) { current = { ...current, ...entry, job: current.job }; boxRev = entry.rev; }
