@@ -1,0 +1,10 @@
+internal/
+sample/
+data/
+*.mp4
+*.webm
+*.mov
+.env
+*.key
+__pycache__/
+.pytest_cache/
