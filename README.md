@@ -1,0 +1,72 @@
+# ASL Journal
+
+Keep a journal in ASL. Sign to your webcam, get an English draft from Sign-Speak IRIS 5, correct it in your own words, and save it all on your own computer.
+
+Each entry keeps three things separate, linked from one Markdown file:
+
+1. the original signed video,
+2. the untouched machine transcript, labelled with its model and time,
+3. your own edited transcript.
+
+## Run it
+
+You need Python 3.10 or newer, a current Chrome or Edge, and a Sign-Speak API key (`s8k_...`) from https://client.sign-speak.com. There is nothing else to install.
+
+1. Set the key in the terminal you will use.
+
+   Windows PowerShell (this prompt keeps it out of your command history):
+
+   ```powershell
+   $env:SIGN_SPEAK_API_KEY = [Net.NetworkCredential]::new('', (Read-Host 'Key' -AsSecureString)).Password
+   ```
+
+   macOS or Linux:
+
+   ```sh
+   read -rs SIGN_SPEAK_API_KEY && export SIGN_SPEAK_API_KEY
+   ```
+
+2. Check it. This is free and uploads nothing: `python signspeak.py check`
+3. Start the app: `python server.py`
+4. Open http://127.0.0.1:8765
+
+Press **Record with webcam**, sign, stop, review, then **Use this video**. Tick the consent box and press **Translate to English**. Correct the draft and save. **Upload a video** takes an MP4, MOV or WebM file instead.
+
+To look around without a key, run `python server.py --stand-in`. Every translation is then made up and labelled that way, and nothing leaves your computer.
+
+## Privacy
+
+- Nothing is sent until you press Translate. Sign-Speak may keep the video and train on it permanently. Only send a video if everyone in it agrees.
+- The server listens on `127.0.0.1` only. The key stays in the server and goes only to `api.sign-speak.com`.
+- Webcam recordings have no sound. An uploaded video that has sound is sent with it.
+- Before upload, a temporary copy of an MP4 or MOV has its location, camera and date details blanked. Your original is not changed.
+- **Delete the copy at Sign-Speak** removes the uploaded file. Sign-Speak says the bytes are purged within 14 days.
+- Entries are in `data/entries/`. To delete one from your computer, delete its folder.
+
+## How it uses the Sign-Speak API
+
+| Call | Why |
+| - | - |
+| `GET /v1/models` | Free key check |
+| `POST /v1/files`, `GET /v1/files/{id}` | Upload once, wait until ready, reuse for every model |
+| `POST /v1/sign/translations` | Start an IRIS 5 translation, with an `Idempotency-Key` so a retry is not billed twice |
+| `GET /v1/sign/translations/{id}` | Poll to completion; save the exact reply |
+| `DELETE /v1/files/{id}` | Remove the uploaded copy |
+
+IDs are saved as soon as they arrive, so a translation continues after a crash or restart. The app stops on payment and quota errors. It shows error codes, never server messages or your content.
+
+## What is new
+
+Everything in this repository was built during the submission period (December 16 to 31, 2026), including all the Sign-Speak work. The look borrows from an earlier design mockup by the same author; none of that mockup's program code is used.
+
+## Files
+
+- `server.py`: local web server and entry storage. `static/`: the interface.
+- `signspeak.py`: API client and command line tool.
+- `demo/`: a static page that replays one real, dated API result. It makes no API calls.
+- `shrink_clip.ps1`, `build_demo.py`: prepare the demo clip and page.
+- `tests/`: offline tests. Run `python -m unittest discover tests`.
+
+## Limits
+
+Machine translation makes mistakes, so check it against your video. Only ASL to English is supported. Very long videos were not tested; the app's limit is 500 MB.
