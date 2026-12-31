@@ -1,6 +1,6 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const BUILD = 13; // must match server.py
+const BUILD = 14; // must match server.py
 const drafts = new Map(); // entry id -> words not saved yet: { title, text, base, parents }
 const polling = new Set();
 const arrived = new Set(); // entries whose translation finished while this page was open
@@ -1332,14 +1332,29 @@ async function exportIds() {
   return ids;
 }
 async function runExport(work) {
-  const buttons = [$("btn-export"), $("btn-print")];
+  const buttons = [$("btn-export"), $("btn-print"), $("export-scope"), $("export-kind")];
   buttons.forEach((b) => { b.disabled = true; });
   exportResult("", "Preparing…");
   try { await work(await exportIds()); } catch (error) { exportResult("rose", "✕ " + error.message); } finally { buttons.forEach((b) => { b.disabled = false; }); }
 }
-const exportFile = () => runExport(async (ids) => {
-  const file = await post("/api/export", { ids, kind: radio("kind") });
-  const size = file.size > 1e6 ? `${(file.size / 1e6).toFixed(1)} MB` : `${Math.ceil(file.size / 1000)} KB`;
+const fileSize = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.ceil(n / 1000)} KB`;
+function closeExportResult() {
+  $("export-result").hidden = true;
+  $("btn-export").focus();
+}
+// Complete data can be very large, so nothing is built until the person continues.
+const askExport = () => radio("kind") === "text" ? buildExport("text") : runExport(async (ids) => {
+  const opened = exporting, about = await post("/api/export/size", { ids });
+  if (opened !== exporting || $("export-view").hidden) return;
+  const cancel = el("button", { type: "button", className: "btn btn-ghost", textContent: "Cancel", onclick: closeExportResult });
+  exportResult("amber", el("p", {}, el("strong", { textContent: "Complete data can be very large." })),
+    el("p", { textContent: `This download is about ${fileSize(about.size)}, with ${count(about.entries)} and ${about.videos || "no"} ${about.videos === 1 ? "video" : "videos"}.${about.videos ? " It can take a while. This computer needs free space for the file being prepared and for your download." : ""}` }),
+    el("button", { type: "button", className: "btn btn-primary", textContent: "Continue", onclick: () => buildExport("complete", ids) }), " ", cancel);
+  cancel.focus();
+});
+const buildExport = (kind, chosen) => runExport(async (ids) => {
+  const file = await post("/api/export", { ids: chosen === undefined ? ids : chosen, kind });
+  const size = fileSize(file.size);
   const download = () => {
     const link = el("a", { href: "/export/" + file.token, download: file.name });
     link.click();
@@ -1348,7 +1363,7 @@ const exportFile = () => runExport(async (ids) => {
   if (!file.uncleaned.length) return download();
   exportResult("amber", el("p", { textContent: `The app could not clean ${file.uncleaned.length === 1 ? "this video" : "these videos"}, so the copy may contain location details: ${file.uncleaned.map((t) => `“${t}”`).join(", ")}.` }),
     el("button", { type: "button", className: "btn btn-secondary", textContent: "Download anyway", onclick: download }), " ",
-    el("button", { type: "button", className: "btn btn-ghost", textContent: "Cancel", onclick: () => { $("export-result").hidden = true; $("btn-export").focus(); } }));
+    el("button", { type: "button", className: "btn btn-ghost", textContent: "Cancel", onclick: closeExportResult }));
 });
 const printText = () => runExport(async (ids) => {
   const texts = await post("/api/export/text", { ids });
@@ -1423,9 +1438,9 @@ $("tag-input").onkeydown = (e) => { if (e.key === "Enter") addTag(); };
 $("btn-export-all").onclick = () => openExport(null);
 $("btn-export-entry").onclick = () => openExport(current);
 $("btn-export-back").onclick = () => openEntry(exporting.id);
-$("btn-export").onclick = exportFile;
+$("btn-export").onclick = askExport;
 $("btn-print").onclick = printText;
-$("export-kind").onchange = renderExport;
+$("export-kind").onchange = $("export-scope").onchange = () => { $("export-result").hidden = true; renderExport(); }; // a warning belongs to one choice
 $("btn-empty").onclick = askEmpty;
 $("trash-days").onchange = () => changeTrash("/api/trash/days", { days: Number($("trash-days").value), confirmed: [] });
 $("trash-box").onkeydown = (e) => { if (e.key === "Escape") cancelTrashBox(); };

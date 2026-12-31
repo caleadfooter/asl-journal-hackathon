@@ -726,6 +726,27 @@ class ServerTests(Base):
         for secret in (KEY, state["file_id"], *state["runs"]["iris.5.glance"].values(), "seg_1", "trash_days", "idempotency", "consent"):
             self.assertNotIn(secret.encode(), everything)
 
+    def test_export_size_builds_nothing(self):
+        size = lambda ids: self.ask("POST", "/api/export/size", {"ids": ids})  # noqa: E731
+        self.assertEqual(size(None)[0].status, 400)  # nothing to export
+        a, b = self.new(MP4 + b"\0" * 300_000), self.written()["id"]
+        self.trashed()
+        about = size(None)[1]
+        self.assertEqual((about["entries"], about["videos"]), (2, 1))
+        self.assertEqual((size([b])[1]["entries"], size([b])[1]["videos"]), (1, 0))
+        self.assertLess(size([b])[1]["size"], 10_000)
+        self.assertEqual([size(bad)[0].status for bad in ([], a, ["../x"])], [400, 400, 404])
+        self.assertFalse(self.journal.outbox.exists() and list(self.journal.outbox.iterdir()))
+        self.assertEqual(self.journal.exports, {})
+        self.assertAlmostEqual(about["size"], self.exported(None, "complete")[0]["size"], delta=5000)
+
+    def test_complete_export_warns_first(self):
+        script = (server.ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        ask = script.split("const askExport")[1].split("const buildExport")[0]
+        self.assertIn("/api/export/size", ask)
+        self.assertNotIn('post("/api/export",', ask)
+        self.assertIn('$("btn-export").onclick = askExport;', script)
+
     def test_export_refuses_bad_requests(self):
         self.assertEqual(self.ask("POST", "/api/export", {"ids": None, "kind": "text"})[0].status, 400)  # nothing to export
         a = self.new()
@@ -786,7 +807,7 @@ class ServerTests(Base):
             return [self.ask(m, p, b, **headers)[0].status for m, p, b in (
                 ("GET", "/api/entries", None), ("GET", e, None), ("GET", f"/video/{video}", None), ("GET", "/api/trash", None),
                 ("GET", "/export/" + ready, None), ("GET", "/nothing", None), ("POST", "/api/entries", MP4), ("POST", "/api/written-entries", {}),
-                ("POST", "/api/export", {"ids": None, "kind": "complete"}), ("POST", "/api/export/text", {"ids": None}),
+                ("POST", "/api/export", {"ids": None, "kind": "complete"}), ("POST", "/api/export/text", {"ids": None}), ("POST", "/api/export/size", {"ids": None}),
                 ("POST", "/api/trash/sweep", {}), ("POST", "/api/trash/days", {"days": 7, "confirmed": []}), ("POST", "/api/trash/empty", {"listed": []}),
                 ("POST", e + "/save", {"title": "", "text": "x", "parents": [], "rev": "rev-00001"}), ("POST", e + "/translate", {}),
                 ("POST", e + "/video", MP4), ("POST", e + "/delete", {}), ("POST", f"/api/entries/{gone}/restore", {}),

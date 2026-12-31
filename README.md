@@ -47,7 +47,7 @@ Sign-Speak's translation never changes. **Edit this translation** puts it in **M
 **Export or print**, for one entry or all of them:
 
 - **Text only** is one text file with dates, titles and journal text.
-- **Complete data** is a ZIP file with the videos, journal text, Sign-Speak's translations and your changes. The app blanks location, camera and date tags in the video copies where it can, and names any it could not clean before you download.
+- **Complete data** is a ZIP file with the videos, journal text, Sign-Speak's translations and your changes. The app blanks location, camera and date tags in the video copies where it can, and names any it could not clean before you download. It can be very large, so the app first shows the estimated size and the number of videos, and builds nothing until you press **Continue**.
 - **Print the text** uses a plain layout.
 
 An export never holds your key, API records, settings or deleted entries.

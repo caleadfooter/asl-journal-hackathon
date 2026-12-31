@@ -33,7 +33,7 @@ STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
           "/style.css": ("style.css", "text/css")}
 ENTRY_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}")
 REV = re.compile(r"[\w-]{8,64}")
-BUILD = 13  # raise together with BUILD in static/app.js when the two must match
+BUILD = 14  # raise together with BUILD in static/app.js when the two must match
 TRASH_DAYS = (0, 7, 30, 90)  # 0: never removed by itself
 MAX_VIDEO = 500 * 1024 * 1024
 MAX_JSON = 1024 * 1024
@@ -658,6 +658,20 @@ class Journal:
                               "tags": meta.get("tags", []), "text": words.strip() or "(Nothing written yet.)", "notes": notes})
         return found
 
+    def export_size(self, ids):
+        """About how large a complete export will be. Reads file sizes only and builds nothing."""
+        size = videos = 0
+        with self.lock:
+            folders = self.chosen(ids)
+            if not folders:
+                raise Problem(400, "There are no entries to export.")
+            for folder in folders:
+                video = read_json(folder / "meta.json")["video"]
+                videos += bool(video)
+                names = [folder / n for n in ("entry.md", "transcript.txt", "changes.diff", *([video] if video else []))]
+                size += sum(p.stat().st_size for p in [*names, *(folder / "machine").glob("*.json")] if p.is_file())
+        return {"entries": len(folders), "videos": videos, "size": size}
+
     def export(self, ids, kind):
         """Builds one file to download. Returns its token, and the videos that could not be cleaned."""
         if kind not in ("text", "complete"):
@@ -1227,6 +1241,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/export/text":
             self.reply(journal.text_entries(self.body().get("ids")))
+            return
+        if path == "/api/export/size":
+            self.reply(journal.export_size(self.body().get("ids")))
             return
         if path == "/api/export":
             body = self.body()
