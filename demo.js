@@ -11,8 +11,8 @@ if (r) {
   $("video").src = r.video;
   const markdown = () => {
     const heading = $("text").value.trim() === r.text.trim()
-      ? `## Journal entry (machine draft, not edited)\n\nSaved exactly as \`${r.model}\` wrote it. It may be wrong.` : "## My journal entry";
-    $("markdown").textContent = `# Journal entry\n\n[Original signed video](original${r.video.slice(r.video.lastIndexOf("."))})\n\n${heading}\n\n${$("text").value || "_Not written yet._"}\n\n## Sign-Speak's translation (machine-made, unchanged)\n\nMachine-made by \`${r.model}\`, Sign-Speak API, ${r.completed}. It may be wrong.\n\n${r.text.split("\n").map((l) => "> " + l).join("\n")}\n`;
+      ? `## Journal entry (Sign-Speak draft, not edited)\n\nSaved exactly as \`${r.model}\` wrote it. It may be wrong.` : "## My journal entry";
+    $("markdown").textContent = `# Journal entry\n\n[Original signed video](original${r.video.slice(r.video.lastIndexOf("."))})\n\n${heading}\n\n${$("text").value || "_Not written yet._"}\n\n## Sign-Speak's translation (unchanged)\n\nModel: \`${r.model}\`, Sign-Speak API, ${r.completed}. It may be wrong.\n\n${r.text.split("\n").map((l) => "> " + l).join("\n")}\n`;
   };
   // Word-level difference from the machine draft (longest common subsequence).
   const diff = (a, b) => {
